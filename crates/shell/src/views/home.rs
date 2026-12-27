@@ -2,6 +2,7 @@
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
+use smooth_core::config::Home;
 use smooth_core::date::{clock, countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::lunar::Lunar;
@@ -38,6 +39,16 @@ fn week_height(st: &State) -> (f32, f32) {
     }
 }
 
+/// What is shown: what was chosen for Home, or only the calendar.
+fn parts(st: &State, day: bool) -> (Home, Option<Tab>) {
+    let h = &st.cfg.home;
+    if day {
+        (Home { media: false, timer: false, calendar: true, ..h.clone() }, None)
+    } else {
+        (h.clone(), tab(st))
+    }
+}
+
 /// What there is room for.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Plan {
@@ -47,8 +58,8 @@ struct Plan {
     events: usize,
 }
 /// On a low screen the list gets shorter first, then the plans of the day, and at last the month becomes a week.
-fn plan(st: &State, room: f32) -> Plan {
-    let h = &st.cfg.home;
+fn plan(st: &State, room: f32, day: bool) -> Plan {
+    let (h, tab) = parts(st, day);
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
         y += 116.0 + 10.0;
@@ -56,7 +67,7 @@ fn plan(st: &State, room: f32) -> Plan {
     if h.timer {
         y += 52.0 + 10.0;
     }
-    let lists = tab(st).is_some();
+    let lists = tab.is_some();
     let (full, least) = if lists { (LIST, 100.0) } else { (0.0, 0.0) };
     if lists {
         y += 36.0 + 10.0 + 10.0;
@@ -80,15 +91,15 @@ fn plan(st: &State, room: f32) -> Plan {
     last
 }
 
-pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
+pub fn size(st: &State, ctx: Ctx, day: bool) -> (f32, f32) {
     let room = ctx.h - 24.0;
-    (W, plan(st, room).h.min(room))
+    (W, plan(st, room, day).h.min(room))
 }
 
-pub fn draw(ui: &mut Ui) {
+pub fn draw(ui: &mut Ui, day: bool) {
     let (st, c) = (ui.st, ui.c);
-    let h = &st.cfg.home;
-    let plan = plan(st, ui.p.area().h);
+    let (h, tab) = parts(st, day);
+    let plan = plan(st, ui.p.area().h, day);
     let mut a = ui.p.area().inset(PAD, PAD);
     let mut head = a.cut_top(50.0);
     a.cut_top(12.0);
@@ -116,7 +127,7 @@ pub fn draw(ui: &mut Ui) {
         timer(ui, a.cut_top(52.0));
         a.cut_top(10.0);
     }
-    if let Some(on) = tab(st) {
+    if let Some(on) = tab {
         let items: Vec<_> = tabs(st)
             .into_iter()
             .map(|t| {
@@ -471,12 +482,22 @@ mod tests {
             st.own = (0..6).map(|i| smooth_core::store::OwnEvent { title: "x".into(), start: st.day.at(600 + i) }).collect();
             // The least a screen of 768 leaves, with music playing as well.
             for room in (744 - 126..1400).step_by(7) {
-                let p = plan(&st, room as f32);
+                let p = plan(&st, room as f32, false);
                 assert!(p.h <= room as f32, "{p:?} in {room}");
-                assert_eq!(plan(&st, p.h), p, "painted as it was measured");
+                assert_eq!(plan(&st, p.h, false), p, "painted as it was measured");
             }
-            let p = plan(&st, 1000.0);
+            let p = plan(&st, 1000.0, false);
             assert!(p.month && p.list >= 100.0);
         }
+    }
+    #[test]
+    fn the_clock_opens_the_calendar_whatever_home_shows() {
+        let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
+        let mut st = State::new(Default::default(), look);
+        let all = plan(&st, 1000.0, true);
+        let h = &mut st.cfg.home;
+        (h.media, h.timer, h.stash, h.todo, h.calendar) = (false, false, false, false, false);
+        assert_eq!(plan(&st, 1000.0, true), all);
+        assert!(all.month && all.h > 300.0 && plan(&st, 1000.0, false).h < 100.0);
     }
 }

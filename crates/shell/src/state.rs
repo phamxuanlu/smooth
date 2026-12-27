@@ -27,6 +27,8 @@ use std::time::{Duration, Instant};
 pub enum What {
     Island(Island),
     Home,
+    /// The month and the plans of a day: what the clock opens, whatever Home shows.
+    Day,
     /// All notifications, along the side of the screen.
     Notes,
     Start,

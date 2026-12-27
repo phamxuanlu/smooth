@@ -219,9 +219,16 @@ Two islands, off until they are switched on (*Settings → Finance and news*). N
 The bell in the status island (`home.notifications`) shows how many notifications Windows holds and opens `What::Notes`, a panel of its own along
 the right side, from the bar to the other edge of the screen. It always floats, whatever `bar.floating_panels` says.
 
-The calendar in Home opens with the whole month. Where that does not fit, `home::plan` shortens the list above it, then the plans of the day, and
+The clock opens `What::Day`, the calendar alone, so it is there whatever Home is set to show (`home::parts`). Home can show the same calendar.
+It opens with the whole month. Where that does not fit, `home::plan` shortens the list above it, then the plans of the day, and
 at last falls back to one week. `core/lunar.rs` works out the Vietnamese lunar days (`home.lunar`) from new moons and the sun in UTC+7; the
 Chinese calendar uses UTC+8 and is a day or a month apart in some years.
+
+## What plays
+
+`platform/media.rs` reads the sessions Windows knows. A YouTube page names the video under the pointer as what plays while only its preview runs,
+and leaves that name. The length stays that of the real video, so for browsers `core/playing.rs` takes a new title only together with a new length.
+Without a length (live streams, radio) every title is taken.
 
 ## Moving windows
 

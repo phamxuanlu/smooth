@@ -56,6 +56,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Day => tr("Calendar").into(),
         What::Notes => tr("Notifications").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
@@ -97,6 +98,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
         What::Notes => NOTES | ICONS | CLOCK | VIEW,
+        What::Day => AGENDA | CLOCK | LISTS | EDIT | VIEW,
         What::Home => MEDIA | TIMER | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
@@ -171,7 +173,8 @@ pub fn key(st: &State, w: &What) -> Key {
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
-        What::Home => home::size(st, ctx),
+        What::Home => home::size(st, ctx, false),
+        What::Day => home::size(st, ctx, true),
         What::Notes => (notes::W, ctx.h),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
@@ -214,7 +217,8 @@ pub fn radius(w: &What, h: f32) -> f32 {
 pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
-        What::Home => home::draw(ui),
+        What::Home => home::draw(ui, false),
+        What::Day => home::draw(ui, true),
         What::Notes => notes::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),

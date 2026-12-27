@@ -197,12 +197,39 @@ impl Drop for Watch {
     }
 }
 
-fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usize) -> Result<Track> {
+/// The length in seconds, 0 if there is none.
+fn length(s: &Session) -> Result<f64> {
+    let t = s.GetTimelineProperties()?;
+    Ok((t.EndTime()?.Duration as f64 / TICKS - t.StartTime()?.Duration as f64 / TICKS).max(0.0))
+}
+
+type Song = (String, String, Option<Arc<Pixels>>);
+
+/// What is known of a session. Two windows of a browser are two sessions of the same name.
+struct Known {
+    session: Session,
+    playing: smooth_core::playing::Playing,
+    song: Song,
+}
+
+/// The current session as it is in the list. Windows hands it out as another object every time.
+fn current(m: &Manager, all: &[Session]) -> Option<Session> {
+    let c = m.GetCurrentSession().ok()?;
+    let traits = |s: &Session| -> Result<(HSTRING, i64, i64)> {
+        let t = s.GetTimelineProperties()?;
+        Ok((s.SourceAppUserModelId()?, t.EndTime()?.Duration, t.LastUpdatedTime()?.UniversalTime))
+    };
+    let want = traits(&c).ok()?;
+    let found = |same: &dyn Fn(&(HSTRING, i64, i64)) -> bool| all.iter().find(|s| traits(s).is_ok_and(|t| same(&t))).cloned();
+    found(&|t| *t == want).or_else(|| found(&|t| t.0 == want.0)).or(Some(c))
+}
+
+fn read(s: &Session, song: &Song, sources: usize) -> Result<Track> {
     let i = s.GetPlaybackInfo()?;
     let c = i.Controls()?;
     let t = s.GetTimelineProperties()?;
     let playing = i.PlaybackStatus()? == GlobalSystemMediaTransportControlsSessionPlaybackStatus::Playing;
-    let end = t.EndTime()?.Duration as f64 / TICKS - t.StartTime()?.Duration as f64 / TICKS;
+    let end = length(s)?;
     // The position is as old as its timestamp says.
     let stamp = t.LastUpdatedTime()?.UniversalTime as f64 / TICKS - 11_644_473_600.0;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
@@ -214,7 +241,7 @@ fn read(s: &Session, song: &(String, String, Option<Arc<Pixels>>), sources: usiz
         cover: song.2.clone(),
         playing,
         position: (t.Position()?.Duration as f64 / TICKS + age).max(0.0),
-        duration: end.max(0.0),
+        duration: end,
         at: Instant::now(),
         can_next: c.IsNextEnabled()?,
         can_prev: c.IsPreviousEnabled()?,
@@ -240,7 +267,8 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         }));
         let mut watch: Option<Watch> = None;
         let mut picked: Option<String> = None;
-        let mut song = (String::new(), String::new(), None);
+        let mut known: Vec<Known> = vec![];
+        let started = Instant::now();
         let mut last: Option<Track> = None;
         let mut cmd = Cmd::Sessions;
         let mut transports = Vec::new();
@@ -250,6 +278,7 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
         loop {
             if cmd == Cmd::Sessions {
                 all = m.GetSessions().map(|v| v.into_iter().collect()).unwrap_or_default();
+                known.retain(|k| all.contains(&k.session));
                 // A stale preview click must never control a replacement session.
                 transports = all
                     .iter()
@@ -277,15 +306,21 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                 picked = Some(name(&all[(at + 1) % all.len()]));
             }
             if matches!(cmd, Cmd::Sessions | Cmd::Other) || watch.is_none() {
-                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| m.GetCurrentSession().ok());
+                let chosen = picked.as_ref().and_then(|p| all.iter().find(|s| name(s) == *p).cloned()).or_else(|| current(&m, &all));
                 let same = matches!((&watch, &chosen), (Some(w), Some(c)) if w.session == *c);
                 if !same {
                     watch = chosen.and_then(|c| Watch::new(c, &own).ok());
                     cmd = Cmd::Song;
                 }
             }
+            let mut now = None;
             if let Some(w) = &watch {
                 let s = &w.session;
+                let i = known.iter().position(|k| k.session == *s).unwrap_or_else(|| {
+                    known.push(Known { session: s.clone(), playing: Default::default(), song: Default::default() });
+                    known.len() - 1
+                });
+                let Known { playing, song, .. } = &mut known[i];
                 let _ = match cmd {
                     Cmd::Toggle => s.TryTogglePlayPauseAsync().map(|_| ()),
                     Cmd::Next => s.TrySkipNextAsync().map(|_| ()),
@@ -293,22 +328,25 @@ pub fn start(post: Post<Option<Track>>, post_players: Post<Vec<Player>>) -> Send
                     Cmd::Seek(t) => s.TryChangePlaybackPositionAsync((t * TICKS) as i64).map(|_| ()),
                     _ => Ok(()),
                 };
-                if cmd == Cmd::Song {
+                let at = started.elapsed().as_secs_f64();
+                let again = playing.length(&name(s), length(s).unwrap_or(0.0), at);
+                if cmd == Cmd::Song || again {
                     if let Ok(p) = s.TryGetMediaPropertiesAsync().and_then(|a| a.join()) {
                         let title = p.Title().map(|t| t.to_string()).unwrap_or_default();
                         let artist = p.Artist().map(|t| t.to_string()).unwrap_or_default();
-                        let new = p.Thumbnail().ok().and_then(|t| cover(&t));
-                        // Keep the same picture object when nothing changed, so nothing is redrawn.
-                        let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
-                        if !keep {
-                            song = (title, artist, new.map(Arc::new));
+                        // Not the preview of another video.
+                        if playing.takes(&title, &artist, at) {
+                            let new = p.Thumbnail().ok().and_then(|t| cover(&t));
+                            // Keep the same picture object when nothing changed, so nothing is redrawn.
+                            let keep = song.0 == title && song.1 == artist && song.2.as_deref() == new.as_ref();
+                            if !keep {
+                                *song = (title, artist, new.map(Arc::new));
+                            }
                         }
                     }
                 }
-            } else {
-                song = Default::default();
+                now = read(s, song, all.len()).ok().filter(|t| !t.title.is_empty());
             }
-            let now = watch.as_ref().and_then(|w| read(&w.session, &song, all.len()).ok()).filter(|t| !t.title.is_empty());
             if now != last {
                 last = now.clone();
                 post(now);

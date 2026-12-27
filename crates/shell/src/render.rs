@@ -91,6 +91,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "day" => What::Day,
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
