@@ -3,6 +3,7 @@ pub mod bar;
 pub mod clips;
 pub mod home;
 pub mod menu;
+pub mod notes;
 pub mod quick;
 pub mod settings;
 pub mod start;
@@ -50,6 +51,7 @@ pub fn title(st: &State, w: &What) -> String {
     use smooth_core::i18n::tr;
     match w {
         What::Home => tr("Home").into(),
+        What::Notes => tr("Notifications").into(),
         What::Start => tr("Start").into(),
         What::Code => tr("Login code").into(),
         What::Clips => tr("Clipboard").into(),
@@ -60,6 +62,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
+        What::Layout => tr("Edit layout").into(),
         What::Welcome(_) => smooth_core::APP.into(),
         What::Switcher => tr("Switch windows").into(),
         What::Menu(Menu::Uninstall(id)) => menu::question(st, id),
@@ -74,9 +77,9 @@ pub fn topics(w: &What) -> u32 {
     use topic::*;
     match w {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Status) => NOTES | CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop) => 0,
+        What::Island(I::ShowDesktop) | What::Layout => VIEW,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -85,7 +88,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Notes => NOTES | ICONS | CLOCK | VIEW,
+        What::Home => MEDIA | TIMER | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -159,6 +163,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
     match w {
         What::Island(i) => bar::size(st, sh, ctx, *i),
         What::Home => home::size(st, ctx),
+        What::Notes => (notes::W, ctx.h),
         What::Start => start::size(st, ctx),
         What::Code => bar::CODE_SIZE,
         What::Clips => clips::size(ctx),
@@ -171,6 +176,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
         What::Settings(_) => (settings::W.min(ctx.w - 24.0), settings::H.min(ctx.h - 90.0)),
+        What::Layout => bar::layout_size(sh),
         What::Welcome(_) => welcome::SIZE,
     }
 }
@@ -200,6 +206,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
     match w {
         What::Island(i) => bar::draw(ui, *i),
         What::Home => home::draw(ui),
+        What::Notes => notes::draw(ui),
         What::Start => start::draw(ui),
         What::Code => bar::code(ui),
         What::Clips => clips::draw(ui),
@@ -218,6 +225,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             ui.center(t, a.inset(6.0, 0.0), 12.5, 400, ui.c.text)
         }
         What::Settings(p) => settings::draw(ui, *p),
+        What::Layout => bar::layout(ui),
         What::Welcome(n) => welcome::draw(ui, *n),
     }
 }
@@ -226,6 +234,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
 pub fn body(ui: &mut Ui, w: &What) {
     match w {
         What::Home => home::body(ui),
+        What::Notes => notes::body(ui),
         What::Start => start::body(ui),
         What::Clips => clips::body(ui),
         What::Quick(q) => quick::body(ui, *q),
@@ -247,7 +256,7 @@ mod tests {
         st.tab = Tab::Todo;
         let todo = key(&st, &What::Home);
         assert_eq!(change(&home, &todo), Change::Content);
-        st.month = true;
+        st.month ^= true;
         assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);

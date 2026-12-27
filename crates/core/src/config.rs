@@ -1,6 +1,7 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::layout::Place;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -20,6 +21,11 @@ choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
     AppsOn { Everywhere, MainAndOwn, Own }
+);
+choice!(
+    /// What gets an icon of its own on the bar. `Profile`: windows that name themselves differently, as those of the
+    /// profiles of a browser do.
+    IconPer { App, Profile, Window }
 );
 choice!(
     /// When the bar leaves by itself.
@@ -185,9 +191,13 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Where the user has put the islands, and how wide. Without any places they are a row in the middle.
+    pub places: BTreeMap<Island, Place>,
+    pub widths: BTreeMap<Island, f32>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
+    pub icon_per: IconPer,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
@@ -223,6 +233,23 @@ impl Bar {
 }
 
 impl Bar {
+    /// Remember a row of islands, each with its left edge and width, on a screen of that width.
+    pub fn keep(&mut self, row: &[(Island, f32, f32)], width: f32, margin: f32) {
+        for (i, x, w) in row {
+            self.places.insert(*i, Place::of(*x, *w, width, margin));
+        }
+        // The order follows, for when the row is in the middle again. Who is not on show keeps its turn.
+        let mut row = row.to_vec();
+        row.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let shown: Vec<Island> = row.iter().map(|r| r.0).filter(|i| self.order.contains(i)).collect();
+        let mut next = shown.iter();
+        for o in self.order.iter_mut().filter(|o| shown.contains(o)) {
+            *o = *next.next().unwrap();
+        }
+    }
+}
+
+impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -236,6 +263,8 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// The days of the Vietnamese lunar calendar next to the others.
+    pub lunar: bool,
     pub focus_minutes: i64,
 }
 
@@ -341,8 +370,11 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            places: BTreeMap::new(),
+            widths: BTreeMap::new(),
             all_screens: true,
             apps_on: AppsOn::Everywhere,
+            icon_per: IconPer::App,
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
@@ -361,7 +393,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, lunar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
@@ -455,6 +487,8 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        self.bar.places.retain(|_, p| p.off.is_finite());
+        self.bar.widths.retain(|_, w| w.is_finite() && *w > 0.0);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
@@ -503,6 +537,23 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn a_layout_of_ones_own_is_kept() {
+        use Island::*;
+        let mut c = Config::default();
+        c.bar.order = vec![Status, Cpu, Pill, Github, Apps];
+        c.bar.widths.insert(Apps, 400.0);
+        c.bar.icon_per = IconPer::Window;
+        // Without GitHub, for which there was no room.
+        c.bar.keep(&[(Apps, 8.0, 400.0), (Pill, 860.0, 200.0), (Status, 1100.0, 200.0), (Cpu, 1800.0, 112.0)], 1920.0, 8.0);
+        assert_eq!(c.bar.order, [Apps, Pill, Status, Github, Cpu]);
+        assert_eq!(c.bar.places.len(), 4);
+        assert_eq!(c.bar.places[&Cpu].x(112.0, 2560.0, 8.0), 2440.0);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.widths.insert(Pill, f32::NAN);
+        c.repair();
+        assert_eq!(c.bar.widths.len(), 1);
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");

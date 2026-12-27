@@ -149,7 +149,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let name = st.app_name(&t.id);
                 let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+                let at = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+                match st.button_icon(t) {
+                    Some(b) => ui.p.image_fit(&b, at, 1.0),
+                    None => letter(ui.p, &c, &name, at),
+                }
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {
                     let col = if st.alert(t) { c.warn } else { c.accent };
@@ -456,7 +460,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     if !st.cfg.home.media || st.players.is_empty() {
         return None;
     }
-    let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+    let windows = st.wins.iter().filter_map(|w| Some((st.button(w.hwnd)?, w.aumid.as_str(), w.exe.as_str())));
     let mut matches = st.players.iter().filter(|p| smooth_core::tasks::media_owner(&p.app, windows.clone()) == Some(id));
     let p = matches.next()?;
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
@@ -549,7 +553,7 @@ mod tests {
     fn example() -> State {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.owner.insert(1, "Player".into());
-        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1, icon: String::new() });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }

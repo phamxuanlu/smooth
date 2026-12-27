@@ -189,6 +189,28 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+## Arranging the islands
+
+Islands are a row in the middle until the user puts one somewhere (`What::Layout`, or *Edit layout* in the menu of the bar). From then on
+each has a place of its own in `bar.places`, counted from the edge of the screen it is near, or from the middle, so it means the same on
+screens of any width. `core/layout.rs` moves apart what would overlap (`scatter`). An island that is still being dragged is in `State::trial`,
+and in the settings only when it is let go. `bar.widths` can make an island wider than its content; only the apps can be made narrower, and show
+the rest behind a button.
+
+A button of the apps stands for an app, a profile or a window (`bar.icon_per`). `Task::id` is that button, `Task::app` the app it belongs to:
+pins, icons and names go by the app. The order of the buttons of one app lasts as long as their windows.
+With more than one button for an app, each shows the icon its window declares for being started again (`RelaunchIconResource`). Browsers
+put the picture of the profile on it, so nothing has to be looked up in their folders.
+
+## Notifications and the calendar
+
+The bell in the status island (`home.notifications`) shows how many notifications Windows holds and opens `What::Notes`, a panel of its own along
+the right side, from the bar to the other edge of the screen. It always floats, whatever `bar.floating_panels` says.
+
+The calendar in Home opens with the whole month. Where that does not fit, `home::plan` shortens the list above it, then the plans of the day, and
+at last falls back to one week. `core/lunar.rs` works out the Vietnamese lunar days (`home.lunar`) from new moons and the sun in UTC+7; the
+Chinese calendar uses UTC+8 and is a day or a month apart in some years.
+
 ## Moving windows
 
 A preview dragged out of the bar becomes a card of its own (`Overlay::haul`). It follows the pointer without a spring, on every
@@ -282,8 +304,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `bar-free`, `layout`, `home`,
+  `month`, `notes`, `notes-empty`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

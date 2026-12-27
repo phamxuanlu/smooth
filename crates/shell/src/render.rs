@@ -95,8 +95,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             What::Home
         }
         "notes" => {
-            st.tab = Tab::Notes;
-            What::Home
+            for i in 3..14 {
+                let n = st.notes[i as usize % 2].clone();
+                st.notes.push(os::notify::Note { id: i, at: n.at - i as i64 * 4000, ..n });
+            }
+            What::Notes
+        }
+        "notes-empty" => {
+            st.notes.clear();
+            What::Notes
         }
         "start" => What::Start,
         "search" => {
@@ -152,8 +159,35 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             let id = "MSEdge";
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
             st.owner.insert(401, id.into());
-            st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
+            st.wins.push(os::wins::Win {
+                hwnd: 401,
+                title: "Northern Lights – The Quiet Hours".into(),
+                aumid: id.into(),
+                exe: String::new(),
+                pid: 1,
+                minimized: true,
+                monitor: 1,
+                icon: String::new(),
+            });
             What::Windows(id.into())
+        }
+        "layout" => {
+            st.editing = true;
+            What::Layout
+        }
+        // Spread over the bar, one of them wider than it has to be, and an icon for each window.
+        "bar-free" => {
+            use smooth_core::layout::{Anchor, Place};
+            st.editing = true;
+            for (i, from, off) in [(Island::Status, Anchor::Right, 0.0), (Island::Cpu, Anchor::Left, 0.0), (Island::Apps, Anchor::Middle, -220.0), (Island::Pill, Anchor::Middle, 300.0)] {
+                st.cfg.bar.places.insert(i, Place { from, off });
+            }
+            st.cfg.bar.widths.insert(Island::Cpu, 240.0);
+            st.cfg.bar.order = vec![Island::Cpu, Island::Apps, Island::Pill, Island::Status];
+            let split =
+                |t: &Task| t.windows.iter().map(|w| Task { id: smooth_core::tasks::button(&t.id, "", *w, smooth_core::config::IconPer::Window), windows: vec![*w], pinned: t.pinned }).collect();
+            st.tasks = st.tasks.iter().flat_map(|t| if t.windows.is_empty() { vec![t.clone()] } else { split(t) }).collect();
+            return Some(vec![]);
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
@@ -551,7 +585,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 62 => "Recipes",
                 _ => "Ideas for the garden",
             };
-            st.wins.push(os::wins::Win { hwnd: *w, title: title.into(), aumid: t.id.clone(), exe: String::new(), pid: 1, minimized: w % 4 == 3, monitor: 1 });
+            st.wins.push(os::wins::Win { hwnd: *w, title: title.into(), aumid: t.id.clone(), exe: String::new(), pid: 1, minimized: w % 4 == 3, monitor: 1, icon: String::new() });
         }
     }
     st.active = 21;

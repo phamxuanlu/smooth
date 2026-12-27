@@ -1,35 +1,88 @@
 //! Which app buttons the bar shows, and matching windows to apps.
 
+use crate::config::IconPer;
+
 /// The app that is also the desktop.
 pub const EXPLORER: &str = "Microsoft.Windows.Explorer";
 
+/// Between an app and what sets one of its buttons apart.
+const PART: char = '\u{1f}';
+
+/// The id of the button a window belongs to: its app, or the app and a part of it.
+pub fn button(app: &str, aumid: &str, window: isize, per: IconPer) -> String {
+    match per {
+        IconPer::Window => format!("{app}{PART}{window}"),
+        IconPer::Profile if !aumid.is_empty() && !aumid.eq_ignore_ascii_case(app) => format!("{app}{PART}{aumid}"),
+        _ => app.into(),
+    }
+}
+/// The app behind a button. An app is its own.
+pub fn app_of(button: &str) -> &str {
+    button.split(PART).next().unwrap_or(button)
+}
+
+/// The icon file in what a window says about its icon, such as `C:\Profile 1\Profile.ico,0`. Only files on this computer
+/// count, as any program can say anything.
+pub fn icon_file(resource: &str) -> Option<&str> {
+    let file = match resource.rsplit_once(',') {
+        Some((file, n)) if n.trim().parse::<i32>().is_ok() => file,
+        _ => resource,
+    };
+    let file = file.trim().trim_matches('"');
+    let local = file.as_bytes().first().is_some_and(|c| c.is_ascii_alphabetic()) && file.get(1..3) == Some(":\\");
+    let ico = file.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("ico"));
+    (local && ico).then_some(file)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Task {
+    /// The button. See `app` for what it belongs to.
     pub id: String,
     pub windows: Vec<isize>,
     pub pinned: bool,
 }
 
-/// `order` is the user's arrangement and survives between calls; new apps go to its end.
-/// `windows` are `(window, app id)`, front to back.
+impl Task {
+    pub fn app(&self) -> &str {
+        app_of(&self.id)
+    }
+    /// One of several buttons an app can have.
+    pub fn part(&self) -> bool {
+        self.id.contains(PART)
+    }
+}
+
+/// `order` is the user's arrangement and survives between calls; new apps go to its end, and further buttons of an
+/// app next to those it has. `windows` are `(window, button)`, front to back; `pins` and `hidden` are apps.
 pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, String)], hidden: &[String]) -> Vec<Task> {
+    let beside = |order: &[String], app: &str| order.iter().rposition(|o| app_of(o) == app).map(|i| i + 1);
+    for (i, p) in pins.iter().enumerate() {
+        // Older windows are at the back. A pin without any stands for itself.
+        let mut own: Vec<&String> = windows.iter().rev().map(|w| &w.1).filter(|b| app_of(b) == p).collect();
+        if own.is_empty() {
+            own.push(p);
+        }
+        for b in own {
+            if !order.contains(b) {
+                // After the pin before it, so that pins keep their order when nothing was moved.
+                let at = beside(order, p).or_else(|| pins[..i].iter().rev().find_map(|q| beside(order, q))).unwrap_or(0);
+                order.insert(at, b.clone());
+            }
+        }
+    }
+    for (_, b) in windows.iter().rev() {
+        if !order.contains(b) {
+            let at = beside(order, app_of(b)).unwrap_or(order.len());
+            order.insert(at, b.clone());
+        }
+    }
+    // What is gone leaves last, so that what takes its place could find it.
+    let open = |b: &str| windows.iter().any(|w| w.1 == b);
+    let waits = |b: &String| pins.contains(b) && !windows.iter().any(|w| app_of(&w.1) == b);
     let mut seen = std::collections::HashSet::new();
-    order.retain(|id| (pins.contains(id) || windows.iter().any(|w| w.1 == *id)) && seen.insert(id.clone()));
-    for p in pins {
-        if !order.contains(p) {
-            // After the pin before it, so that pins keep their order when nothing was moved.
-            let i = pins.iter().position(|x| x == p).unwrap_or(0);
-            let at = pins[..i].iter().rev().find_map(|q| order.iter().position(|o| o == q)).map_or(0, |x| x + 1);
-            order.insert(at, p.clone());
-        }
-    }
-    // Older windows are at the back.
-    for (_, id) in windows.iter().rev() {
-        if !order.contains(id) {
-            order.push(id.clone());
-        }
-    }
-    order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
+    order.retain(|b| (open(b) || waits(b)) && seen.insert(b.clone()));
+    let task = |b: &String| Task { id: b.clone(), windows: windows.iter().filter(|w| w.1 == *b).map(|w| w.0).collect(), pinned: pins.iter().any(|p| p == app_of(b)) };
+    order.iter().filter(|b| !hidden.iter().any(|h| h == app_of(b))).map(task).collect()
 }
 
 /// Apps that had no window and have one now.
@@ -51,7 +104,7 @@ pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Tas
 
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
 pub fn pins_first(order: &mut [String], pins: &[String]) {
-    order.sort_by_key(|id| pins.iter().position(|p| p == id).unwrap_or(pins.len()));
+    order.sort_by_key(|id| pins.iter().position(|p| p == app_of(id)).unwrap_or(pins.len()));
 }
 
 /// Whether a Start shortcut already lists a game found in a Steam library.
@@ -215,6 +268,51 @@ mod tests {
         let t = arrange(&mut o, &s(&["a", "c", "b"]), &w[..2], &[]);
         assert_eq!(ids(&t), "xacb");
         assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
+    }
+    #[test]
+    fn a_button_for_each_window_or_profile() {
+        let chrome = "Chrome";
+        assert_eq!(button(chrome, "Chrome.UserData.Profile1", 7, IconPer::App), chrome);
+        assert_eq!(button(chrome, "chrome", 7, IconPer::Profile), chrome);
+        assert_eq!(button(chrome, "", 7, IconPer::Profile), chrome);
+        let (one, two) = (button(chrome, "Chrome.UserData.Profile1", 7, IconPer::Profile), button(chrome, "Chrome.UserData.Profile2", 8, IconPer::Profile));
+        assert!(one != two && app_of(&one) == chrome && app_of(&two) == chrome && app_of(chrome) == chrome);
+        assert_ne!(button(chrome, chrome, 7, IconPer::Window), button(chrome, chrome, 8, IconPer::Window));
+    }
+    #[test]
+    fn icons_that_windows_bring_along() {
+        let file = r"C:\Data\Profile 1\Google Profile.ico";
+        assert_eq!(icon_file(&format!("{file},0")), Some(file));
+        assert_eq!(icon_file(file), Some(file));
+        assert_eq!(icon_file(r"C:\a, b\c.ICO"), Some(r"C:\a, b\c.ICO"));
+        for other in ["", ",0", r"C:\App\app.exe,3", r"\\server\share\a.ico,0", "a.ico", "é:\\a.ico"] {
+            assert_eq!(icon_file(other), None, "{other}");
+        }
+    }
+    #[test]
+    fn separate_buttons_stay_together_until_moved() {
+        let b = |app: &str, n: isize| (n, button(app, "", n, IconPer::Window));
+        let shown = |t: &[Task]| t.iter().map(|t| format!("{}{}", t.app(), t.windows.first().unwrap_or(&0))).collect::<Vec<_>>().join(" ");
+        let pins = s(&["a", "c", "z"]);
+        let mut o = vec![];
+        // The pin gives its place to the windows, the oldest first.
+        let w = [b("c", 3), b("x", 9), b("c", 2), b("c", 1)];
+        let t = arrange(&mut o, &pins, &w, &[]);
+        assert_eq!(shown(&t), "a0 c1 c2 c3 z0 x9");
+        assert!(t[1].pinned && t[1].part() && !t[0].part() && !t[5].pinned);
+        // One moved away from the others stays there, and the front window does not matter.
+        let one = o.remove(1);
+        o.push(one);
+        let w = [b("c", 1), b("c", 3), b("x", 9), b("c", 2)];
+        assert_eq!(shown(&arrange(&mut o, &pins, &w, &[])), "a0 c2 c3 z0 x9 c1");
+        // With the last window the pin is back where that was.
+        assert_eq!(shown(&arrange(&mut o, &pins, &w[1..2], &[])), "a0 c3 z0");
+        assert_eq!(shown(&arrange(&mut o, &pins, &[], &[])), "a0 c0 z0");
+        // Together again.
+        arrange(&mut o, &pins, &w, &[]);
+        let all = w.clone().map(|(n, b)| (n, app_of(&b).to_string()));
+        assert_eq!(shown(&arrange(&mut o, &pins, &all, &[])), "a0 c1 z0 x9");
+        assert_eq!(shown(&arrange(&mut o, &pins, &w, &s(&["c"]))), "a0 z0 x9");
     }
     #[test]
     fn a_screen_with_only_its_own_windows() {

@@ -1,6 +1,7 @@
 //! The mouse and the keyboard.
 use crate::acts::At;
 use crate::app::{App, Tick};
+use crate::layout::MARGIN;
 use crate::overlay::{Cargo, Panel, Side, Slot};
 use crate::state::*;
 use crate::surface::{Place, Poke};
@@ -11,7 +12,7 @@ use crate::win::{self, Button, Ev};
 use smooth_core::config::{Bar, Island};
 use smooth_core::edit::{Move, TextBox};
 use smooth_core::i18n::tr;
-use smooth_core::layout::{drop_index, move_item};
+use smooth_core::layout::{drop_index, move_item, Place as Home};
 use smooth_core::{rect, Rect};
 use smooth_platform::{audio, clipboard, keys, taskbar, util, wins};
 use std::sync::atomic::Ordering::Relaxed;
@@ -39,10 +40,40 @@ pub enum Grab {
     /// An app being moved along the bar.
     App(String, isize),
     Island(Island),
+    /// An island being put somewhere, and how far from its left edge it is held.
+    Place(Island, f32),
+    /// An island being resized by an edge.
+    Edge(Edge),
     /// A window hanging on the pointer by its picture.
     Window,
 }
 
+/// The edge of an island in the user's hand.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Edge {
+    island: Island,
+    left: bool,
+    /// Where the other edge is, which stays.
+    other: f32,
+    /// How far from the edge the pointer holds it.
+    off: f32,
+}
+/// Which edge of an island a point is at: `Some(true)` for the left one.
+fn edge_at(r: Rect, x: f32) -> Option<bool> {
+    let near = EDGE.min(r.w / 4.0);
+    if x < r.x + near {
+        Some(true)
+    } else if x > r.right() - near {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// How much of an island counts as its edge.
+const EDGE: f32 = 12.0;
+/// Close enough to the middle of the screen, or to the width an island has by itself, to mean it.
+const SNAP: f32 = 7.0;
 /// Pointer travel that turns a click into a drag.
 const APP_DRAG: f32 = 5.0;
 const ISLAND_DRAG: f32 = 9.0;
@@ -139,13 +170,19 @@ impl App {
                         self.drag_app(n, x);
                     }
                     (Slot::Bar(i), None) if far > ISLAND_DRAG && *i != Island::Pill && self.shown.panel.is_none() => {
-                        let i = *i;
+                        let (i, px) = (*i, *px);
                         let place = *place;
                         self.hide_tip();
                         self.squeeze(n, Slot::Bar(i), false);
                         self.feel(n, Slot::Bar(i), place, None);
-                        self.grab = Grab::Island(i);
-                        self.drag_island(n, i, x);
+                        if self.st.cfg.bar.places.is_empty() {
+                            self.grab = Grab::Island(i);
+                            self.drag_island(n, i, x);
+                        } else {
+                            let left = self.screens[n].island(i).map_or(px, |r| r.x);
+                            self.grab = Grab::Place(i, px - left);
+                            self.place_island(n, i, px - left, x);
+                        }
                     }
                     (Slot::Pop, None) if far > WINDOW_DRAG && matches!(self.panel(), Some(What::Windows(_))) => {
                         let (place, px, py) = (*place, *px, *py);
@@ -175,6 +212,14 @@ impl App {
             Grab::Island(i) => {
                 let i = *i;
                 self.drag_island(n, i, x);
+            }
+            Grab::Place(i, off) => {
+                let (i, off) = (*i, *off);
+                self.place_island(n, i, off, x);
+            }
+            Grab::Edge(e) => {
+                let e = *e;
+                self.drag_edge(n, e, x);
             }
             Grab::Window => {}
         }
@@ -224,7 +269,21 @@ impl App {
     /// The pointer is at a point of screen `n`, or has left it.
     pub fn point(&mut self, n: usize, at: Option<(f32, f32)>) {
         let win = self.screens[n].input;
-        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu).map(|(s, p)| (win, s, p));
+        let hit = at.and_then(|(x, y)| self.screens[n].hit(&self.st, x, y)).filter(|(s, _)| self.shown.menu.is_none() || *s == Slot::Menu);
+        // While the islands are arranged, they are things to move and not buttons.
+        let hit = match hit {
+            Some((Slot::Bar(i), _)) if self.st.editing => {
+                let edge = self.screens[n].island(i).zip(at).and_then(|(r, (x, _))| edge_at(r, x));
+                win::cursor(if edge.is_some() { win::Cursor::Edge } else { win::Cursor::Move });
+                None
+            }
+            _ if self.st.editing => {
+                win::cursor(win::Cursor::Arrow);
+                hit
+            }
+            _ => hit,
+        };
+        let hit = hit.map(|(s, p)| (win, s, p));
         self.pointer = at.map(|(x, y)| (win, x, y));
         let over_apps = matches!(hit, Some((_, Slot::Bar(Island::Apps), _)));
         if hit == self.hover {
@@ -256,7 +315,9 @@ impl App {
             }
         }
         let spot = hit.and_then(|(_, s, p)| self.screens[n].spot(s, p?)).map(|(s, _)| s.clone());
-        win::text_cursor(spot.as_ref().is_some_and(|s| s.role == Role::Field));
+        if !self.st.editing {
+            win::cursor(if spot.as_ref().is_some_and(|s| s.role == Role::Field) { win::Cursor::Text } else { win::Cursor::Arrow });
+        }
         // Pointing chooses in the switcher only after the cursor has moved.
         if let (Some(What::Switcher), Some(Act::Window(w))) = (self.panel(), spot.as_ref().map(|s| &s.act)) {
             if self.switch_cursor.is_none() {
@@ -354,6 +415,15 @@ impl App {
             return;
         }
         let Some((slot, place)) = hit else { return };
+        if let (true, Slot::Bar(i), Button::Left) = (self.st.editing, slot, button) {
+            let Some(r) = self.screens[n].island(i) else { return };
+            win::capture(Some(h));
+            self.grab = match edge_at(r, x) {
+                Some(left) => Grab::Edge(Edge { island: i, left, other: if left { r.right() } else { r.x }, off: x - if left { r.x } else { r.right() } }),
+                None => Grab::Place(i, x - r.x),
+            };
+            return;
+        }
         let Some((spot, r)) = place.and_then(|p| self.screens[n].spot(slot, p)).map(|(s, r)| (s.clone(), r)) else {
             // On an empty part of the bar the right button still means the bar's menu.
             if self.is_island(n, slot) && button == Button::Right {
@@ -479,6 +549,7 @@ impl App {
                 self.shown.held = None;
                 self.dirty |= topic::VIEW;
             }
+            Grab::Place(..) | Grab::Edge(_) => self.keep_layout(n),
             Grab::Window => self.drop_window(),
             _ => {}
         }
@@ -505,6 +576,11 @@ impl App {
             }
             Grab::Island(..) => {
                 self.shown.held = None;
+                self.dirty |= topic::VIEW;
+            }
+            Grab::Place(..) | Grab::Edge(_) => {
+                self.shown.held = None;
+                self.st.trial = None;
                 self.dirty |= topic::VIEW;
             }
             Grab::Window => {
@@ -584,7 +660,12 @@ impl App {
     fn drop_app(&mut self, n: usize, _id: &str) {
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| s.page.held = None);
         self.dirty |= topic::APPS;
-        let pins: Vec<String> = self.st.order.iter().filter(|o| self.st.pins().contains(o)).cloned().collect();
+        let mut pins: Vec<String> = vec![];
+        for app in self.st.order.iter().map(|o| smooth_core::tasks::app_of(o)) {
+            if self.st.pins().iter().any(|p| p == app) && !pins.iter().any(|p| p == app) {
+                pins.push(app.into());
+            }
+        }
         if pins != self.st.pins() {
             self.set(|c| c.bar.pins = Some(pins));
         }
@@ -601,6 +682,74 @@ impl App {
         if order != self.st.cfg.bar.order {
             self.set(|c| c.bar.order = order);
         }
+    }
+
+    /// The islands of a screen while nothing is open: left edges and widths.
+    fn resting(&self, n: usize) -> Vec<(Island, f32, f32)> {
+        let mut ctx = self.screens[n].ctx;
+        crate::layout::islands(&self.st, &self.gfx.shared, &mut ctx, None).into_iter().map(|(i, r)| (i, r.x, r.w)).collect()
+    }
+    /// The layout to try things out with. The first time all islands get a place where they are.
+    fn trial(&mut self, n: usize, i: Island) -> &mut Bar {
+        if self.st.trial.is_none() {
+            let mut bar = self.st.cfg.bar.clone();
+            if bar.places.is_empty() {
+                bar.keep(&self.resting(n), self.screens[n].ctx.w, MARGIN);
+            }
+            self.st.trial = Some((i, bar));
+        }
+        &mut self.st.trial.as_mut().unwrap().1
+    }
+    /// An island follows the pointer, and the others get out of its way.
+    fn place_island(&mut self, n: usize, i: Island, off: f32, x: f32) {
+        let Some(r) = self.screens[n].island(i) else { return };
+        let left = x - off.min(r.w);
+        if self.st.trial.is_none() && (left - r.x).abs() < SNAP / 2.0 {
+            return;
+        }
+        let width = self.screens[n].ctx.w;
+        let mid = (width - r.w) / 2.0;
+        let left = if (left - mid).abs() < SNAP { mid } else { left.clamp(MARGIN, (width - MARGIN - r.w).max(MARGIN)) };
+        self.trial(n, i).places.insert(i, Home::of(left, r.w, width, MARGIN));
+        self.shown.held = Some((i, left + r.w / 2.0));
+        self.dirty |= topic::VIEW;
+    }
+    fn drag_edge(&mut self, n: usize, e: Edge, x: f32) {
+        let Some(r) = self.screens[n].island(e.island) else { return };
+        let to = x - e.off;
+        if self.st.trial.is_none() && (to - if e.left { r.x } else { r.right() }).abs() < SNAP / 2.0 {
+            return;
+        }
+        let ctx = self.screens[n].ctx;
+        let (least, natural) = crate::layout::widths(&self.st, &self.gfx.shared, ctx, e.island);
+        let room = if e.left { e.other - MARGIN } else { ctx.w - MARGIN - e.other };
+        let w = (to - e.other).abs().min(room).min(ctx.w / 2.0).floor();
+        // Past the other edge there is nothing to go to.
+        let w = if (to < e.other) == e.left { w.max(least) } else { least };
+        let own = (w - natural).abs() < SNAP && natural <= room;
+        let w = if own { natural } else { w };
+        let left = if e.left { e.other - w } else { e.other };
+        let bar = self.trial(n, e.island);
+        if own {
+            bar.widths.remove(&e.island);
+        } else {
+            bar.widths.insert(e.island, w);
+        }
+        bar.places.insert(e.island, Home::of(left, w, ctx.w, MARGIN));
+        self.shown.held = Some((e.island, left + w / 2.0));
+        self.dirty |= topic::VIEW;
+    }
+    /// The island is let go: this is the layout now, on every screen.
+    fn keep_layout(&mut self, n: usize) {
+        self.shown.held = None;
+        self.dirty |= topic::VIEW;
+        if self.st.trial.is_none() {
+            return;
+        }
+        let (row, width) = (self.resting(n), self.screens[n].ctx.w);
+        let Some((_, mut bar)) = self.st.trial.take() else { return };
+        bar.keep(&row, width, MARGIN);
+        self.set(|c| (c.bar.places, c.bar.widths, c.bar.order) = (bar.places, bar.widths, bar.order));
     }
 
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
@@ -1046,16 +1195,7 @@ impl App {
             Key::Clips => toggle(self, What::Clips, false),
             Key::Sound => toggle(self, What::Quick(Quick::Sound), false),
             Key::Quick => toggle(self, What::Quick(Quick::Main), false),
-            Key::Notifications => {
-                if self.panel() == Some(&What::Home) && self.st.tab != Tab::Notes {
-                    self.set_field(None);
-                    self.st.tab = Tab::Notes;
-                    self.open(What::Home, Some(self.here()), None);
-                } else {
-                    self.st.tab = Tab::Notes;
-                    toggle(self, What::Home, false);
-                }
-            }
+            Key::Notifications => toggle(self, What::Notes, false),
             Key::Tray => {
                 self.open(What::Quick(Quick::Main), Some(self.here()), None);
                 // The icons only have places once Quick settings has been painted.

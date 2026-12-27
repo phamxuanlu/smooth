@@ -111,7 +111,7 @@ impl App {
                 }
             }
             Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
+                let mut pids: Vec<u32> = self.st.windows_of(&id).iter().map(|w| w.pid).collect();
                 pids.sort_unstable();
                 pids.dedup();
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
@@ -472,7 +472,7 @@ impl App {
         self.close(false);
         self.starts(&id);
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            apps::launch(smooth_core::tasks::app_of(&id), admin);
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {

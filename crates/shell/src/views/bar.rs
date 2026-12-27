@@ -82,7 +82,39 @@ pub fn draw(ui: &mut Ui, i: Island) {
             _ => None,
         };
     }
-    island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+    // One that is wider than it has to be shows its content in the middle.
+    let x = if st.bar().widths.contains_key(&i) { ((ui.p.area().w - size(st, sh, ctx, i).0) / 2.0).max(0.0).floor() } else { 0.0 };
+    island(&mut Flow { ui: Some(ui), sh, c, x, h }, st, ctx, i);
+    if st.editing {
+        let a = ui.p.area();
+        ui.p.stroke(a, super::radius(&What::Island(i), a.h), 1.5, c.accent.alpha(0.7));
+        for x in [a.x + 3.5, a.right() - 6.5] {
+            ui.p.fill(rect(x, a.cy() - 8.0, 3.0, 16.0), 1.5, c.accent);
+        }
+    }
+}
+
+const LAYOUT_W: f32 = 380.0;
+fn layout_hint() -> &'static str {
+    tr("Drag the islands anywhere along the bar, and their edges to resize them.")
+}
+/// What is on show while the islands are arranged.
+pub fn layout_size(sh: &Shared) -> (f32, f32) {
+    (LAYOUT_W, 40.0 + 30.0 + sh.measure(layout_hint(), 13.0, 400, Some(LAYOUT_W - 40.0)).1.ceil() + 16.0 + 36.0)
+}
+pub fn layout(ui: &mut Ui) {
+    let c = ui.c;
+    let mut a = ui.p.area().inset(20.0, 20.0);
+    ui.text(tr("Edit layout"), a.cut_top(22.0), 15.0, 600, c.text);
+    let mut foot = a.cut_bottom(36.0).columns(2, 8.0).into_iter();
+    a.cut_top(8.0);
+    ui.para(layout_hint(), a, 13.0, c.dim);
+    let reset = Act::Set(std::rc::Rc::new(|c| {
+        c.bar.places.clear();
+        c.bar.widths.clear();
+    }));
+    ui.button(foot.next().unwrap(), Some(g::RESTART), tr("Reset"), Kind::Normal, reset);
+    ui.button(foot.next().unwrap(), Some(g::CHECK), tr("Done"), Kind::Primary, Act::Close);
 }
 
 /// What an island says, in words.
@@ -316,6 +348,23 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
+            if st.cfg.home.notifications {
+                let n = st.unread();
+                chunk(f, tr("Notifications"), n.to_string(), Act::Toggle(What::Notes), &mut |f| {
+                    let count = if n > 99 { "99+".to_string() } else { n.to_string() };
+                    // The badge lies over the corner of the bell.
+                    let badge = if n > 0 { (f.sh.measure(&count, 9.5, 600, None).0.ceil() + 7.0).max(15.0) } else { 0.0 };
+                    let (mute, w) = (st.cfg.alerts.do_not_disturb, if n > 0 { 9.0 + badge } else { 17.0 });
+                    f.add(w, |ui, r| {
+                        ui.p.icon(g::BELL, rect(r.x, r.y, 17.0, r.h), 15.0, if mute { c.dim } else { c.text });
+                        if n > 0 {
+                            let b = rect(r.x + 9.0, r.cy() - 14.0, badge, 15.0);
+                            ui.p.fill(b, 7.5, if mute { c.dim } else { c.accent });
+                            ui.center(&count, b, 9.5, 600, c.on_accent);
+                        }
+                    });
+                });
+            }
             f.gap(6.0);
             return;
         }
@@ -377,7 +426,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
-                f.x = (f.h - 24.0) / 2.0;
+                f.x += (f.h - 24.0) / 2.0 - 10.0;
                 f.add(24.0, |ui, r| {
                     for (i, (_, w)) in on_bar(st).take(3).enumerate() {
                         let v = w.used / 100.0;
@@ -429,7 +478,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             f.text(&span(st.screen.total(day)), 13.0, 600, c.text);
         }
         Island::Wallpaper => {
-            f.x = 5.0;
+            f.x -= 5.0;
             f.add(74.0, |ui, r| {
                 let r = r.inset(0.0, 5.0);
                 match &st.wallpaper {
@@ -475,14 +524,15 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            // Several buttons of one app go by their windows.
+            let title = t.windows.first().filter(|_| t.part()).and_then(|h| st.wins.iter().find(|w| w.hwnd == *h)).map_or(&name, |w| &w.title);
+            let s = ui.spot(r.center(38.0, 34.0), &format!("{title}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-            s.tip = Some(name.clone());
+            s.tip = Some(title.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
-            let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
-            let draw = match ui.st.icon(key) {
+            let draw = match st.button_icon(t) {
                 Some(b) => Drawn::Icon(b, 1.0),
                 None => Drawn::Letter(name),
             };

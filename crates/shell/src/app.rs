@@ -445,7 +445,13 @@ impl App {
         self.timers.iter().map(|t| t.1).chain(next).min()
     }
 
-    fn refresh(&mut self, dirty: u32) {
+    fn refresh(&mut self, mut dirty: u32) {
+        let editing = self.panel() == Some(&What::Layout);
+        if std::mem::replace(&mut self.st.editing, editing) != editing {
+            // Every island shows where it can be held, or no longer does.
+            dirty = topic::ALL;
+            win::cursor(win::Cursor::Arrow);
+        }
         let mut failed = false;
         for s in &mut self.screens {
             failed |= s.refresh(&self.st, self.motion, &self.shown, dirty).is_err();
@@ -476,7 +482,7 @@ impl App {
         for k in wanted {
             // Remember that it is on its way, or it would be asked for with every repaint.
             if self.st.icons.borrow_mut().insert(k.clone(), None).is_none() {
-                let window = self.st.tasks.iter().find(|t| t.id == k).and_then(|t| t.windows.first().copied());
+                let window = self.st.tasks.iter().find(|t| t.app() == k).and_then(|t| t.windows.first().copied());
                 self.to.loader.load(k, window);
             }
         }
@@ -828,7 +834,7 @@ impl App {
         if code == FLASH {
             if h != self.st.active && self.st.attention.insert(h) {
                 self.dirty |= topic::APPS;
-                if let Some(id) = self.st.owner.get(&h).cloned() {
+                if let Some(id) = self.st.button(h).map(str::to_string) {
                     self.poke(&id, Poke::Hop(LEAP));
                 }
             }
@@ -881,7 +887,8 @@ impl App {
         self.later(Tick::Hop, 0);
     }
     fn open_windows(&self, id: &str) -> usize {
-        self.st.tasks.iter().find(|t| t.id == id).map_or(0, |t| t.windows.len())
+        let app = smooth_core::tasks::app_of(id);
+        self.st.tasks.iter().filter(|t| t.app() == app).map(|t| t.windows.len()).sum()
     }
     fn hop(&mut self) {
         let mut list = std::mem::take(&mut self.starting);
@@ -1276,6 +1283,7 @@ impl App {
     pub fn start_over(&mut self) {
         (self.shown, self.hover, self.pointer, self.focus, self.switch_cursor) = (Shown::default(), None, None, None, None);
         self.grab = crate::input::Grab::None;
+        self.st.trial = None;
         self.gfx.recover();
         if self.build().is_ok() {
             if self.failed >= GIVE_BACK {
@@ -1407,7 +1415,7 @@ impl App {
             });
             owner.insert(w.hwnd, id);
         }
-        let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, owner[&w.hwnd].clone())).collect();
+        let pairs: Vec<(isize, String)> = list.iter().map(|w| (w.hwnd, smooth_core::tasks::button(&owner[&w.hwnd], &w.aumid, w.hwnd, st.cfg.bar.icon_per))).collect();
         let pins = st.pins().to_vec();
         if st.cfg.bar.pins.is_none() && self.pins_were != pins {
             // The taskbar's pins arrive after the first look at the windows, and again with better ids. An arrangement
@@ -1422,9 +1430,9 @@ impl App {
                 jobs::describe(&self.link, id.clone());
             }
         }
-        for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.id.contains(":\\") && st.icons.borrow().contains_key(&t.id)) {
+        for t in smooth_core::tasks::opened(&st.tasks, &tasks).filter(|t| t.app().contains(":\\") && st.icons.borrow().contains_key(t.app())) {
             // Its picture was looked for while there was no window to ask.
-            self.to.loader.load(t.id.clone(), t.windows.first().copied());
+            self.to.loader.load(t.app().into(), t.windows.first().copied());
         }
         if tasks != st.tasks || list != st.wins {
             self.dirty |= topic::APPS;
@@ -1433,7 +1441,7 @@ impl App {
         (st.wins, st.owner, st.tasks) = (list, owner, tasks);
         self.activated();
         // The last window of the app that is being looked at is gone, so there is nothing to look at.
-        if matches!(self.panel(), Some(What::Windows(id)) if !self.st.owner.values().any(|o| o == id)) {
+        if matches!(self.panel(), Some(What::Windows(id)) if self.st.windows_of(id).is_empty()) {
             self.close(!self.soft);
         }
         if let Some(p) = &self.passing {
@@ -1628,7 +1636,7 @@ impl App {
         });
         let island = match &what {
             What::Widget(i) => *i,
-            What::Weather | What::Quick(_) => Island::Status,
+            What::Weather | What::Notes | What::Quick(_) => Island::Status,
             What::Start if self.st.cfg.bar.floating_panels => Island::Apps,
             What::Windows(_) => Island::Apps,
             _ => Island::Pill,
@@ -2170,7 +2178,7 @@ impl App {
             self.st.github.clear();
             self.later(Tick::Github, 0);
         }
-        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps {
+        if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.icon_per != now.bar.icon_per {
             self.windows();
         }
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
