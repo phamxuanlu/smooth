@@ -198,7 +198,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             return Some(vec![]);
         }
         "bar-world" => {
-            st.cfg.bar.order = vec![Island::Markets, Island::Pill, Island::News, Island::Apps, Island::Status];
+            st.cfg.ai.detail = smooth_core::config::Detail::Icons;
+            st.cfg.bar.order = vec![Island::Markets, Island::Pill, Island::News, Island::Ai, Island::Status];
             return Some(vec![]);
         }
         "carried" => What::Carried(61),

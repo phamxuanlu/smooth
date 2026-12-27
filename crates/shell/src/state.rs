@@ -709,6 +709,13 @@ impl State {
     pub fn t3(&self) -> Option<&os::apps::App> {
         self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
     }
+    /// The app of a service, by its name or its id: that of Codex is called ChatGPT.
+    pub fn app_of_maker(&self, maker: &str) -> Option<&os::apps::App> {
+        let part = |a: &&os::apps::App| a.id.split(|c: char| !c.is_alphanumeric()).any(|p| p.eq_ignore_ascii_case(maker));
+        let named = self.apps.iter().find(|a| a.name.eq_ignore_ascii_case(maker));
+        // A package can hold several; the main one is usually `App`.
+        named.or_else(|| self.apps.iter().filter(part).max_by_key(|a| a.id.ends_with("!App")))
+    }
     /// The agents that wait for the user, or else those at work, if that is of interest.
     pub fn busy_agents(&self) -> Vec<&Agent> {
         let all = || self.agents.iter().flatten();
@@ -751,6 +758,14 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn finds_the_app_of_a_service() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let app = |id: &str, name: &str| os::apps::App { id: id.into(), name: name.into(), ..Default::default() };
+        st.apps = vec![app("claudette.exe", "Claudette"), app("OpenAI.Codex_2p2!App", "ChatGPT"), app("OpenAI.Codex_2p2!Skydive", "Skydive"), app("Claude_pzs!Claude", "Claude")];
+        let id = |maker| st.app_of_maker(maker).map(|a| a.id.as_str());
+        assert_eq!((id("Claude"), id("Codex"), id("Cursor")), (Some("Claude_pzs!Claude"), Some("OpenAI.Codex_2p2!App"), None));
+    }
     #[test]
     fn a_stopped_song_leaves_the_pill() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

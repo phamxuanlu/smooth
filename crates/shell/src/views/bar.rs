@@ -78,7 +78,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
         // Without words on it, it says them when pointed at.
         s.tip = match i {
-            Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::Ai if matches!(st.cfg.ai.detail, Detail::Rings | Detail::Icons) => Some(s.detail.clone()),
             Island::System | Island::News => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
@@ -474,13 +474,21 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 let shown = cfg.shown(v);
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
-                f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                if cfg.detail == Detail::Icons {
+                    f.add(22.0, |ui, r| match st.app_of_maker(&p.maker) {
+                        Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(22.0, 22.0)),
+                        None => letter(ui.p, &c, &p.name, r.center(22.0, 22.0)),
+                    });
+                } else {
+                    f.add(20.0, |ui, r| ui.p.ring(r.cx(), r.cy(), 8.5, 3.0, shown, load_color(&c, v), load_track(&c, v)));
+                }
                 f.gap(7.0);
                 if cfg.detail == Detail::Names {
                     f.text(&p.name, 12.5, 400, c.dim);
                     f.gap(5.0);
                 }
-                f.sized(&percent(shown), "88%", 13.0, 600, c.text);
+                // Without a ring the number has to warn.
+                f.sized(&percent(shown), "88%", 13.0, 600, if cfg.detail == Detail::Icons && v > 0.8 { load_color(&c, v) } else { c.text });
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);

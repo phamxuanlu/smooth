@@ -88,7 +88,7 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::System | I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::System | I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
-        What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
+        What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK | ICONS | APPS,
         What::Island(I::Markets) | What::Widget(I::Markets) => MARKETS,
         What::Island(I::News) => NEWS | HEADLINE,
         What::Widget(I::News) => NEWS | CLOCK,
