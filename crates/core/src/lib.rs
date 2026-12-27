@@ -12,6 +12,8 @@ pub mod ics;
 pub mod layout;
 pub mod looks;
 pub mod lunar;
+pub mod markets;
+pub mod news;
 pub mod quickadd;
 pub mod release;
 pub mod removal;

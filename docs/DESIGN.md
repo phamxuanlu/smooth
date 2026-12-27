@@ -204,6 +204,16 @@ pins, icons and names go by the app. The order of the buttons of one app lasts a
 With more than one button for an app, each shows the icon its window declares for being started again (`RelaunchIconResource`). Browsers
 put the picture of the profile on it, so nothing has to be looked up in their folders.
 
+## Prices and headlines
+
+Two islands, off until they are switched on (*Settings → Finance and news*). Nothing is fetched for one that is not on the bar.
+
+- Prices (`core/markets.rs`) come from Yahoo Finance's `spark` address, up to 15 symbols in a request, every five minutes. It needs no key but is not
+  documented, so it may change. Symbols that start with `vn:` are gold as sold in Vietnam, from vang.today. A price that did not come stays as it was.
+- Headlines (`core/news.rs`) come from RSS, RDF and Atom feeds, all at once every ten minutes. A feed is somebody else's text: only `http(s)` links are
+  taken from it, and no more than 2 MB. The panel has everything, newest first; the island goes through the first three stories of each paper, one every
+  15 seconds, and is always as wide, so the bar does not move with them.
+
 ## Notifications and the calendar
 
 The bell in the status island (`home.notifications`) shows how many notifications Windows holds and opens `What::Notes`, a panel of its own along

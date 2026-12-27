@@ -42,6 +42,8 @@ pub mod g {
     pub const BACK: char = '\u{E72B}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
+    pub const MARKETS: char = '\u{E9D2}';
+    pub const NEWS: char = '\u{E8A1}';
     pub const GLOBE: char = '\u{E774}';
     pub const CALC: char = '\u{E8EF}';
     pub const COPY: char = '\u{E8C8}';

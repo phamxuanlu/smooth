@@ -12,6 +12,8 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::markets::{Quote, Watch, GOLD_VN};
+use smooth_core::news::{Story, PAPERS};
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
@@ -193,6 +195,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             let split =
                 |t: &Task| t.windows.iter().map(|w| Task { id: smooth_core::tasks::button(&t.id, "", *w, smooth_core::config::IconPer::Window), windows: vec![*w], pinned: t.pinned }).collect();
             st.tasks = st.tasks.iter().flat_map(|t| if t.windows.is_empty() { vec![t.clone()] } else { split(t) }).collect();
+            return Some(vec![]);
+        }
+        "bar-world" => {
+            st.cfg.bar.order = vec![Island::Markets, Island::Pill, Island::News, Island::Apps, Island::Status];
             return Some(vec![]);
         }
         "carried" => What::Carried(61),
@@ -715,5 +721,36 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
+    let quote = |s: &str, price, change, currency: &str, buy: Option<f64>| Quote {
+        symbol: s.into(),
+        price,
+        buy,
+        change: Some(change),
+        currency: currency.into(),
+        trail: if buy.is_some() { vec![] } else { (0..40).map(|i| 0.5 + 0.3 * (i as f32 * 0.3 + price as f32).sin() + i as f32 * 0.005 * change.signum()).collect() },
+    };
+    let mut watch: Vec<_> = [GOLD_VN, "GC=F", "BZ=F", "^VNINDEX.VN", "USDVND=X", "BTC-USD"].map(|s| Watch { symbol: s.into(), ..Default::default() }).into();
+    watch.push(Watch { symbol: "FPT.VN".into(), name: "FPT Corporation".into(), bar: false });
+    watch.iter_mut().take(2).for_each(|w| w.bar = true);
+    st.cfg.markets.watch = watch;
+    st.quotes = vec![
+        quote(GOLD_VN, 135.5e6, 0.37, "VND", Some(131.5e6)),
+        quote("GC=F", 3651.5, 0.13, "USD", None),
+        quote("BZ=F", 87.94, -0.32, "USD", None),
+        quote("^VNINDEX.VN", 1573.14, 0.13, "VND", None),
+        quote("USDVND=X", 25990.0, 0.0, "VND", None),
+        quote("BTC-USD", 49801.51, -1.8, "USD", None),
+        quote("FPT.VN", 47100.0, 3.52, "VND", None),
+    ];
+    st.quoted = utc - 120;
+    let story = |i: usize, title: &str| Story { title: title.into(), link: format!("https://example.com/{i}"), at: utc - 700 * i as i64, feed: PAPERS[[5, 6, 7][i % 3]].1.into(), turn: i / 3 };
+    let titles = [
+        "The longest night of the year brings the first snow to the harbour towns in the north",
+        "Orchestra finds a lost score in its own attic",
+        "Trains run every ten minutes from spring",
+        "Bakers win a prize",
+    ];
+    st.stories = (0..9).map(|i| story(i, titles[i % 4])).collect();
+    st.cfg.news.papers = PAPERS[5..8].iter().map(|p| p.1.into()).collect();
     st
 }

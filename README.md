@@ -16,7 +16,8 @@ written in Rust, drawn by the compositor that Windows itself uses. No browser en
 ## What it does
 
 **The bar** has one island per thing: apps, date and weather, memory, processor, disks (or these three in one small
-island), network, AI plan limits, GitHub activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
+island), network, AI plan limits, prices (gold, oil, shares, currencies), headlines, GitHub
+activity, screen time, wallpaper. Drag islands and apps to reorder them. Icons grow under the pointer, windows show live
 previews that can be dragged to where the window should go, a program that wants you turns amber. It appears on every
 screen, at the bottom or at the top, and always in the middle, whatever is on it. It can hide by itself, always or only
 while a window reaches it: touch the edge of the screen and it comes out from under the pointer, spreading to both
@@ -161,6 +162,8 @@ else talks to the network only once you switch it on:
 | Weather | what you type to find your town, then its coordinates, to [Open-Meteo](https://open-meteo.com) |
 | GitHub activity | your public contributions page, once you enter a user name |
 | Calendars | the `.ics` addresses you add |
+| Prices | the symbols you follow and what you type to find one, to Yahoo Finance; for gold in Vietnam a request to [vang.today](https://www.vang.today). Only with the island on the bar, or while you search |
+| Headlines | a request to the feed of each newspaper you choose, with the island on the bar |
 | AI plan limits | the `https://` addresses you add, if any |
 
 Login codes are found by looking at notifications on your computer, stay there, and are never written to the disk unless you

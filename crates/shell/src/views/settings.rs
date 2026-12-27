@@ -1,11 +1,14 @@
 //! Settings. Each page is a list of rows; every change applies at once.
 use super::bar::{limit, utc};
 use super::welcome::mark;
+use super::world::{known, name, source};
 use crate::state::*;
 use crate::ui::*;
 use smooth_core::config::*;
 use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
+use smooth_core::markets::POPULAR;
+use smooth_core::news::{paper, PAPERS};
 use smooth_core::release::Version;
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
@@ -28,6 +31,7 @@ fn page(p: Page) -> (char, &'static str) {
         Page::Keys => (g::KEYBOARD, tr("Shortcuts")),
         Page::Ai => (g::BOLT, tr("AI limits")),
         Page::Feeds => (g::GLOBE, tr("Weather and accounts")),
+        Page::World => (g::MARKETS, tr("Finance and news")),
         Page::Privacy => (g::SHIELD, tr("Privacy")),
         Page::About => (g::INFO, tr("About")),
     }
@@ -189,6 +193,8 @@ pub fn island_name(i: Island) -> &'static str {
         Island::Disk => tr("Disks"),
         Island::Network => tr("Network"),
         Island::Ai => tr("AI limits"),
+        Island::Markets => tr("Markets"),
+        Island::News => tr("News"),
         Island::Github => "GitHub",
         Island::ScreenTime => tr("Screen time"),
         Island::Wallpaper => tr("Wallpaper"),
@@ -463,6 +469,7 @@ fn rows(l: &mut List, p: Page) {
             l.section(tr("Accounts"));
             l.field("GitHub", tr("Shows public contributions of this user"), Field::Github, tr("User name"));
         }
+        Page::World => world(l),
         Page::Privacy => {
             l.section(tr("What stays here"));
             l.note(tr("There is no account and no tracking. Notes, clipboard and screen time live in one folder on this PC and are never sent anywhere."));
@@ -470,6 +477,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
             l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(tr("With their islands on the bar, prices come from Yahoo Finance and vang.today, and headlines from the newspapers you choose."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
         Page::About => {
@@ -494,6 +502,64 @@ fn rows(l: &mut List, p: Page) {
 
 /// Limits from anywhere, in the format of `usage::own`.
 const EXAMPLE: &str = r#"{"name": "Budget", "windows": [{"label": "Tokens", "used": 40, "of": 200, "resets_at": "2027-02-01", "minutes": 43200}]}"#;
+
+/// What the islands with prices and headlines show.
+fn world(l: &mut List) {
+    let st = l.ui.st;
+    let cfg = &st.cfg;
+    let island = |l: &mut List, i: Island| l.switch(tr("Show this island"), "", cfg.bar.order.contains(&i), Act::Set(Rc::new(move |c| c.bar.toggle_island(i))));
+    l.section(tr("Markets"));
+    island(l, Island::Markets);
+    for (i, w) in cfg.markets.watch.iter().enumerate() {
+        let name = name(w);
+        let Some(mut q) = l.row(&name, source(&w.symbol), 108.0) else { continue };
+        let mut next = || q.cut_right(36.0).center(32.0, 32.0);
+        let s = w.symbol.clone();
+        l.ui.icon_button(next(), g::CLOSE, tr("Remove"), Act::Set(Rc::new(move |c| c.markets.watch.retain(|w| w.symbol != s)))).detail = name.clone();
+        let (r, s) = (next(), w.symbol.clone());
+        if w.bar {
+            l.ui.p.fill(r, 16.0, l.ui.c.accent.alpha(0.25));
+        }
+        let b = l.ui.icon_button(r, g::PIN, tr("Show on the bar"), Act::Set(Rc::new(move |c| c.markets.watch.iter_mut().filter(|w| w.symbol == s).for_each(|w| w.bar ^= true))));
+        (b.role, b.detail, b.tip) = (Role::Toggle(w.bar), name.clone(), Some(tr("Show on the bar").into()));
+        if i > 0 {
+            l.ui.icon_button(
+                next(),
+                g::UP,
+                tr("Move up"),
+                Act::Set(Rc::new(move |c| {
+                    if i < c.markets.watch.len() {
+                        c.markets.watch.swap(i, i - 1)
+                    }
+                })),
+            )
+            .detail = name;
+        }
+    }
+    l.field(tr("Add a share, index or currency"), tr("Prices come from Yahoo Finance"), Field::Symbol, tr("Name or symbol"));
+    for f in st.symbols.iter().filter(|f| !cfg.markets.follows(&f.symbol)) {
+        l.button(&f.name, &format!("{} · {}", f.symbol, f.place), tr("Add"), Act::Follow(f.clone()));
+    }
+    let more: Vec<_> = POPULAR.iter().filter(|s| !cfg.markets.follows(s)).collect();
+    if !more.is_empty() {
+        l.section(tr("Often followed"));
+    }
+    for s in more {
+        l.button(known(s), source(s), tr("Add"), Act::Set(Rc::new(move |c| c.markets.follow(s, ""))));
+    }
+    l.section(tr("News"));
+    island(l, Island::News);
+    let own = cfg.news.papers.iter().filter(|u| !PAPERS.iter().any(|p| p.1 == u.as_str()));
+    for u in own {
+        let gone = u.clone();
+        l.button(&paper(u), u, tr("Remove"), Act::Set(Rc::new(move |c| c.news.papers.retain(|p| *p != gone))));
+    }
+    for (name, url) in PAPERS {
+        let on = cfg.news.papers.iter().any(|p| p == url);
+        l.switch(name, "", on, Act::Set(Rc::new(move |c| if on { c.news.papers.retain(|p| p != url) } else { c.news.papers.push(url.into()) })));
+    }
+    l.field(tr("Add a newspaper"), tr("Address of its RSS or Atom feed"), Field::Paper, "https://…");
+}
 
 fn accent(l: &mut List) {
     let st = l.ui.st;

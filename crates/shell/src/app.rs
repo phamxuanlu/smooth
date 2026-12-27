@@ -14,6 +14,7 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, MotionSpeed, MotionStyle, Seat, Theme};
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
+use smooth_core::news::Story;
 use smooth_core::release::{Memory, News, Version};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
@@ -69,6 +70,11 @@ pub enum Tick {
     Weather,
     Calendars,
     Github,
+    Markets,
+    Symbols,
+    News,
+    /// The next headline.
+    Headline,
     Limits,
     Agents,
     /// Is there a new version?
@@ -96,6 +102,8 @@ struct TrayMenu {
 const GIVE_BACK: u32 = 3;
 /// How long a login code is offered.
 const CODE: Duration = Duration::from_secs(45);
+/// How long a headline stays on the island, in milliseconds.
+const HEADLINE: u64 = 15_000;
 /// How often to look for a new version, in milliseconds.
 const LOOK: u64 = 6 * 60 * 60_000;
 
@@ -357,7 +365,7 @@ impl App {
         a.wallpaper();
         a.power();
         let now = Instant::now();
-        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Limits, Tick::Agents, Tick::Look] {
+        for t in [Tick::Minute, Tick::Weather, Tick::Calendars, Tick::Github, Tick::Markets, Tick::News, Tick::Limits, Tick::Agents, Tick::Look] {
             a.at(t, now);
         }
         a.arrived();
@@ -520,6 +528,14 @@ impl App {
             );
         } else if !stats {
             self.cancel(Tick::Stats);
+        }
+        // It rests while the panel with all of them is open.
+        if bar && widget != Some(Island::News) && self.st.cfg.bar.order.contains(&Island::News) && self.st.stories.len() > 1 {
+            if !self.waiting(Tick::Headline) {
+                self.after(Tick::Headline, HEADLINE);
+            }
+        } else {
+            self.cancel(Tick::Headline);
         }
         // The second hand: a running timer, or a song that is being looked at.
         let home = self.shown.panel.as_ref().is_some_and(|p| p.what == What::Home);
@@ -686,6 +702,30 @@ impl App {
                     self.after(Tick::Github, 60 * 60_000);
                 }
             }
+            Tick::Markets => {
+                let all: Vec<String> = self.st.cfg.markets.watch.iter().map(|w| w.symbol.clone()).collect();
+                if self.st.cfg.bar.order.contains(&Island::Markets) && !all.is_empty() {
+                    jobs::markets(&self.link, all);
+                    self.after(Tick::Markets, 5 * 60_000);
+                }
+            }
+            Tick::Symbols => {
+                let q = self.st.draft(Field::Symbol).trim().to_string();
+                if q.chars().count() >= 2 {
+                    jobs::symbols(&self.link, q);
+                }
+            }
+            Tick::News => {
+                let all = self.st.cfg.news.papers.clone();
+                if self.st.cfg.bar.order.contains(&Island::News) && !all.is_empty() {
+                    jobs::news(&self.link, all);
+                    self.after(Tick::News, 10 * 60_000);
+                }
+            }
+            Tick::Headline => {
+                self.st.lead = self.st.lead.wrapping_add(1);
+                self.dirty |= topic::HEADLINE;
+            }
             Tick::Limits => {
                 jobs::limits(&self.link, &self.st.cfg.ai);
                 self.after(Tick::Limits, if self.st.cfg.bar.order.contains(&Island::Ai) { 60_000 } else { 600_000 });
@@ -787,7 +827,7 @@ impl App {
             Ev::Resumed => {
                 self.after(Tick::Display, 800);
                 self.after(Tick::Minute, 0);
-                for t in [Tick::Weather, Tick::Calendars, Tick::Github] {
+                for t in [Tick::Weather, Tick::Calendars, Tick::Github, Tick::Markets, Tick::News] {
                     self.later(t, 8000);
                 }
                 let _ = self.to.net.send(net::Cmd::Refresh);
@@ -1127,6 +1167,33 @@ impl App {
             Msg::Github(v) => {
                 st.github = v;
                 self.dirty |= topic::GITHUB;
+            }
+            Msg::Quotes(v) => {
+                if v.is_empty() {
+                    // Perhaps there is no network yet.
+                    return self.later(Tick::Markets, 60_000);
+                }
+                st.quotes.retain(|q| st.cfg.markets.follows(&q.symbol) && !v.iter().any(|n| n.symbol == q.symbol));
+                st.quotes.extend(v.into_iter().filter(|q| st.cfg.markets.follows(&q.symbol)));
+                st.quoted = util::now();
+                self.dirty |= topic::MARKETS;
+            }
+            Msg::Symbols(q, v) => {
+                if st.draft(Field::Symbol).trim() == q {
+                    st.symbols = v;
+                    self.dirty |= topic::VIEW;
+                }
+            }
+            Msg::News(v) => {
+                if v.is_empty() {
+                    return self.later(Tick::News, 60_000);
+                }
+                // A paper that did not answer keeps what it had.
+                let mut feeds: Vec<Vec<Story>> = vec![st.stories.drain(..).filter(|s| !v.iter().any(|n| n.0 == s.feed)).collect()];
+                feeds.extend(v.into_iter().map(|n| n.1));
+                st.stories = smooth_core::news::merge(feeds);
+                st.stories.retain(|s| st.cfg.news.papers.contains(&s.feed));
+                self.dirty |= topic::NEWS;
             }
             Msg::Limits(accounts, found) => {
                 if st.found.codex_since != found.codex_since {
@@ -1744,6 +1811,8 @@ impl App {
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
+            What::Widget(Island::Markets) => self.after(Tick::Markets, 0),
+            What::Widget(Island::News) => self.after(Tick::News, 0),
             What::Widget(Island::ScreenTime) => {
                 self.st.screen_day = 0;
                 self.screen_time();
@@ -2187,6 +2256,20 @@ impl App {
         if was.feeds.github != now.feeds.github {
             self.st.github.clear();
             self.later(Tick::Github, 0);
+        }
+        let on = |c: &Config, i| c.bar.order.contains(&i);
+        if was.markets != now.markets || on(&was, Island::Markets) != on(&now, Island::Markets) {
+            self.st.quotes.retain(|q| now.markets.follows(&q.symbol));
+            // Only what is new has to be asked for.
+            if now.markets.watch.iter().any(|w| self.st.quote(&w.symbol).is_none()) {
+                self.later(Tick::Markets, 0);
+            }
+        }
+        if was.news != now.news || on(&was, Island::News) != on(&now, Island::News) {
+            self.st.stories.retain(|s| now.news.papers.contains(&s.feed));
+            if now.news.papers.iter().any(|p| !self.st.stories.iter().any(|s| s.feed == *p)) {
+                self.later(Tick::News, 0);
+            }
         }
         if was.bar.pins != now.bar.pins || was.bar.hidden_apps != now.bar.hidden_apps || was.bar.icon_per != now.bar.icon_per {
             self.windows();

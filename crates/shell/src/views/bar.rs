@@ -19,6 +19,7 @@ const START: &str = "start:";
 /// The picture of a screenshot in the pill.
 const SHOT_H: f32 = 34.0;
 const SHOT_GAP: f32 = 6.0;
+const HEADLINE_W: f32 = 250.0;
 pub const SHOT_ROUND: f32 = 10.0;
 pub const CODE_SIZE: (f32, f32) = (400.0, 196.0);
 
@@ -78,7 +79,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
-            Island::System => Some(s.detail.clone()),
+            Island::System | Island::News => Some(s.detail.clone()).filter(|d| !d.is_empty()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -140,6 +141,11 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Markets => {
+            let all: Vec<_> = super::world::on_bar(st).map(|(w, q)| format!("{} {} {}", super::world::name(w), super::world::short(q), super::world::change(q))).collect();
+            all.join(", ")
+        }
+        Island::News => st.headline().map_or(String::new(), |s| format!("{}: {}", smooth_core::news::paper(&s.feed), s.title)),
         _ => String::new(),
     }
 }
@@ -175,6 +181,8 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::Disk => w("Disks"),
         Island::Network => w("Network"),
         Island::Ai => w("AI limits"),
+        Island::Markets => w("Markets"),
+        Island::News => w("News"),
         Island::Github => w("GitHub"),
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
@@ -478,6 +486,34 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 f.icon(g::BOLT, 14.0, c.dim);
                 f.gap(7.0);
                 f.text(tr("AI limits"), 12.5, 400, c.dim);
+            }
+        }
+        Island::Markets => {
+            let mut any = false;
+            for (w, q) in super::world::on_bar(st) {
+                f.gap(if any { 14.0 } else { 4.0 });
+                any = true;
+                f.text(&super::world::name(w), 12.5, 400, c.dim);
+                f.gap(6.0);
+                f.text(&super::world::short(q), 13.0, 600, c.text);
+                if q.change.is_some() {
+                    f.gap(5.0);
+                    f.text(&super::world::change(q), 12.0, 600, super::world::color(&c, q));
+                }
+            }
+            if !any {
+                f.icon(g::MARKETS, 14.0, c.dim);
+                f.gap(7.0);
+                f.text(tr("Markets"), 12.5, 400, c.dim);
+            }
+        }
+        Island::News => {
+            f.icon(g::NEWS, 15.0, c.dim);
+            f.gap(8.0);
+            match st.headline() {
+                // Always as wide, or the bar would move with every headline.
+                Some(s) => f.add(HEADLINE_W, |ui, r| ui.text(&s.title, r, 13.0, 400, c.text)),
+                None => f.text(tr("News"), 12.5, 400, c.dim),
             }
         }
         Island::Github => {

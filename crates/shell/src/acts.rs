@@ -377,6 +377,13 @@ impl App {
                 self.set_field(None);
                 self.set(|c| c.weather.town = Some(t));
             }
+            Act::Follow(f) => {
+                self.st.drafts.insert(Field::Symbol, TextBox::default());
+                self.st.symbols.clear();
+                self.set_field(None);
+                self.set(|c| c.markets.follow(&f.symbol, &f.name));
+                self.dirty |= topic::ALL;
+            }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
                 if let Err(e) = crate::install::set_autostart(on) {
@@ -589,6 +596,23 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
+                }
+            }
+            Field::Symbol => {
+                if let Some(s) = self.st.symbols.first().cloned() {
+                    clear(self);
+                    self.set_field(None);
+                    self.st.symbols.clear();
+                    self.set(|c| c.markets.follow(&s.symbol, &s.name));
+                }
+            }
+            Field::Paper => {
+                if text.starts_with("https://") {
+                    clear(self);
+                    self.set_field(None);
+                    self.set(|c| c.news.papers.push(text));
+                } else if !text.is_empty() {
+                    self.say(tr("Only addresses that start with https:// work"), "");
                 }
             }
             Field::Limits => {

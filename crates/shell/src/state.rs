@@ -7,6 +7,8 @@ use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Town, Weather};
 use smooth_core::ics::Event;
+use smooth_core::markets::{Found, Quote};
+use smooth_core::news::Story;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
 use smooth_core::store::{OwnEvent, ScreenTime, Todo};
@@ -88,11 +90,12 @@ pub enum Page {
     Keys,
     Ai,
     Feeds,
+    World,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 12] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::World, Page::Privacy, Page::About];
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -112,6 +115,10 @@ pub enum Field {
     Town,
     Github,
     Calendar,
+    /// Something with a price, to follow it.
+    Symbol,
+    /// The feed of a newspaper.
+    Paper,
     /// A file or address with limits.
     Limits,
     Name,
@@ -226,6 +233,8 @@ pub enum Act {
     Reveal(String),
     Copy(String),
     Town(Town),
+    /// Follow its price.
+    Follow(Found),
     Set(Change),
     Autostart(bool),
     Claude(Claude),
@@ -422,6 +431,15 @@ pub struct State {
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
     pub github: Vec<(Date, u8, u32)>,
+    pub quotes: Vec<Quote>,
+    /// When they last came, in UTC.
+    pub quoted: i64,
+    /// What a search for something to follow came upon.
+    pub symbols: Vec<Found>,
+    /// Newest first.
+    pub stories: Vec<Story>,
+    /// Which of the headlines is on the island.
+    pub lead: usize,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
@@ -511,6 +529,11 @@ impl State {
             accounts: vec![],
             found: Default::default(),
             github: vec![],
+            quotes: vec![],
+            quoted: 0,
+            symbols: vec![],
+            stories: vec![],
+            lead: 0,
             update: Update::default(),
             wallpaper: None,
             wallpapers: vec![],
@@ -674,6 +697,13 @@ impl State {
         } else {
             Pill::Idle
         }
+    }
+    pub fn quote(&self, symbol: &str) -> Option<&Quote> {
+        self.quotes.iter().find(|q| q.symbol == symbol)
+    }
+    pub fn headline(&self) -> Option<&Story> {
+        let all = smooth_core::news::leads(&self.stories);
+        all.get(self.lead % all.len().max(1)).copied()
     }
     /// T3 Code, if it is installed.
     pub fn t3(&self) -> Option<&os::apps::App> {

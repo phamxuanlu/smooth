@@ -11,6 +11,7 @@ pub mod switcher;
 pub mod update;
 pub mod welcome;
 pub mod widgets;
+pub mod world;
 
 use crate::state::*;
 use crate::ui::{Ctx, Ui};
@@ -43,6 +44,10 @@ pub mod topic {
     pub const VIEW: u32 = 1 << 22;
     pub const UPDATE: u32 = 1 << 23;
     pub const PLAYERS: u32 = 1 << 24;
+    pub const MARKETS: u32 = 1 << 25;
+    pub const NEWS: u32 = 1 << 26;
+    /// The headline on the island gives way to the next.
+    pub const HEADLINE: u32 = 1 << 27;
     pub const ALL: u32 = u32::MAX;
 }
 
@@ -84,6 +89,9 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::System | I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::System | I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
+        What::Island(I::Markets) | What::Widget(I::Markets) => MARKETS,
+        What::Island(I::News) => NEWS | HEADLINE,
+        What::Widget(I::News) => NEWS | CLOCK,
         What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
         What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
         What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
@@ -102,7 +110,7 @@ pub fn topics(w: &What) -> u32 {
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
         What::Tip(_) => 0,
-        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE,
+        What::Settings(_) | What::Welcome(_) => VIEW | EDIT | ICONS | UPDATE | MARKETS | NEWS,
     }
 }
 
@@ -146,6 +154,7 @@ pub fn key(st: &State, w: &What) -> Key {
             },
             String::new(),
         ),
+        What::Island(I::News) => (format!("n{}", st.headline().map_or("", |s| s.link.as_str())), String::new()),
         What::Island(i) => (format!("{i:?}"), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),

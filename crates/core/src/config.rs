@@ -2,6 +2,8 @@
 use crate::color::Color;
 use crate::feeds::Town;
 use crate::layout::Place;
+use crate::markets::{self, Watch};
+use crate::news;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -108,6 +110,8 @@ pub enum Island {
     Disk,
     Network,
     Ai,
+    Markets,
+    News,
     Github,
     ScreenTime,
     Wallpaper,
@@ -126,6 +130,8 @@ impl Island {
         Island::Disk,
         Island::Network,
         Island::Ai,
+        Island::Markets,
+        Island::News,
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
@@ -150,6 +156,8 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
+    pub markets: Markets,
+    pub news: Papers,
     pub ai: Ai,
 }
 
@@ -432,6 +440,40 @@ impl Default for Games {
         Self { step_aside: true, exes: vec![] }
     }
 }
+/// The island with prices.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Markets {
+    pub watch: Vec<Watch>,
+}
+impl Default for Markets {
+    fn default() -> Self {
+        let w = |s: &str, bar| Watch { symbol: s.into(), name: String::new(), bar };
+        Self { watch: vec![w("GC=F", true), w("BZ=F", true), w("^GSPC", false), w("EURUSD=X", false), w("BTC-USD", false)] }
+    }
+}
+impl Markets {
+    pub fn follows(&self, symbol: &str) -> bool {
+        self.watch.iter().any(|w| w.symbol == symbol)
+    }
+    pub fn follow(&mut self, symbol: &str, name: &str) {
+        if !self.follows(symbol) {
+            self.watch.push(Watch { symbol: symbol.into(), name: name.into(), bar: false });
+        }
+    }
+}
+/// The island with headlines.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Papers {
+    /// Addresses of their feeds.
+    pub papers: Vec<String>,
+}
+impl Default for Papers {
+    fn default() -> Self {
+        Self { papers: ["BBC News", "The Guardian"].iter().filter_map(|n| news::PAPERS.iter().find(|p| p.0 == *n)).map(|p| p.1.into()).collect() }
+    }
+}
 impl Default for Feeds {
     fn default() -> Self {
         Self { github: String::new(), calendars: vec![], clipboard: true }
@@ -482,6 +524,8 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
+            markets: section(&t, "markets"),
+            news: section(&t, "news"),
             ai: section(&t, "ai"),
         };
         c.repair();
@@ -511,6 +555,12 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        let mut seen = std::collections::HashSet::new();
+        self.markets.watch.retain(|w| markets::is_symbol(&w.symbol) && seen.insert(w.symbol.clone()));
+        self.markets.watch.truncate(markets::MOST);
+        let mut seen = std::collections::HashSet::new();
+        self.news.papers.retain(|p| p.starts_with("https://") && seen.insert(p.clone()));
+        self.news.papers.truncate(30);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -569,6 +619,20 @@ mod tests {
         c.bar.widths.insert(Pill, f32::NAN);
         c.repair();
         assert_eq!(c.bar.widths.len(), 1);
+    }
+    #[test]
+    fn what_is_followed_is_kept_once() {
+        let mut c = Config::default();
+        c.markets.follow("FPT.VN", "FPT");
+        c.markets.follow("FPT.VN", "other");
+        c.markets.watch.push(Watch { symbol: "no good".into(), ..Default::default() });
+        c.news.papers = vec!["https://a/rss".into(), "http://b/rss".into(), "https://a/rss".into()];
+        c.repair();
+        assert_eq!((c.markets.watch.len(), c.news.papers.len()), (6, 1));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // None at all is a choice too.
+        c.markets.watch.clear();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
     #[test]
     fn one_island_takes_the_place_of_those_it_sums_up() {
