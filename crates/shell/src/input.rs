@@ -80,6 +80,21 @@ const ISLAND_DRAG: f32 = 9.0;
 const TAKE_DRAG: f32 = 6.0;
 /// A click on a preview may be a hurried one.
 const WINDOW_DRAG: f32 = 14.0;
+/// For so long after a turn of the wheel, what the system says about a slider may be older than the slider.
+pub const SETTLE: Duration = Duration::from_millis(500);
+/// Where the wheel takes a slider that is at `v`, in half notches. `length`: seconds of the song.
+fn wheeled(s: &Slide, v: f32, steps: i32, length: f64) -> f32 {
+    let one = match s {
+        Slide::Volume | Slide::App(_) => 0.01,
+        Slide::Brightness(_) => 0.025,
+        Slide::Seek => (2.5 / length.max(1.0)) as f32,
+        Slide::Tint => 0.02,
+        // Whole sizes only: anything less would be rounded away.
+        Slide::IconSize => 1.0 / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN),
+    };
+    (v + steps as f32 * one).clamp(0.0, 1.0)
+}
+
 /// How far one notch of the wheel scrolls.
 const NOTCH: f32 = 92.0;
 
@@ -755,7 +770,7 @@ impl App {
     fn wheel(&mut self, h: isize, delta: i32, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
         let (x, y) = self.screens[n].desktop_point(sx, sy);
-        let Some((slot, _)) = self.screens[n].hit(&self.st, x, y) else { return };
+        let Some((slot, place)) = self.screens[n].hit(&self.st, x, y) else { return };
         let bar = matches!(self.screens[n].surface(slot).map(|s| &s.what), Some(What::Island(Island::Pill | Island::Status)));
         if bar {
             // Fine wheels send many small steps.
@@ -767,6 +782,21 @@ impl App {
             }
             return;
         }
+        let slide = place.and_then(|p| self.screens[n].spot(slot, p)).and_then(|(s, _)| if let Act::Slide(s) = &s.act { Some(s.clone()) } else { None });
+        if let Some(s) = slide.filter(|_| self.scrolled.is_none_or(|t| t.elapsed() > SETTLE)) {
+            if self.wheeled.as_ref().is_none_or(|w| w.0 != s) {
+                self.turned = 0;
+            }
+            self.turned += delta;
+            let steps = self.turned / 60;
+            self.turned -= steps * 60;
+            if steps != 0 && !matches!(self.grab, Grab::Slide(..)) {
+                self.wheel_slide(&s, steps);
+            }
+            self.wheeled = Some((s, Instant::now()));
+            return;
+        }
+        self.scrolled = Some(Instant::now());
         let _ = self.screens[n].with(&self.st, self.motion, slot, |cx, s| {
             let what = s.what.clone();
             s.page.scroll(cx, &what, -delta as f32 / 120.0 * NOTCH)
@@ -774,6 +804,44 @@ impl App {
         self.hover = None;
         self.point(n, Some((x, y)));
         self.point_clip();
+    }
+    /// The wheel over a slider. It goes on from the state, as several turns can come before the next picture.
+    fn wheel_slide(&mut self, s: &Slide, steps: i32) {
+        let st = &self.st;
+        let v = match s {
+            Slide::Volume => {
+                // As over the bar, but the slider itself shows it.
+                if steps > 0 || !st.sound.muted {
+                    let v = wheeled(s, st.sound.volume, steps, 0.0);
+                    let _ = self.to.audio.send(audio::Cmd::Step(steps));
+                    (self.st.sound.volume, self.st.sound.muted) = (v, v <= 0.001);
+                    self.dirty |= topic::SOUND;
+                }
+                return;
+            }
+            Slide::App(exe) => match st.sound.sessions.iter().find(|x| x.exe == *exe) {
+                Some(x) if steps > 0 || !x.muted => x.volume,
+                _ => return,
+            },
+            Slide::Brightness(m) => match st.screens.iter().find(|x| x.monitor == *m) {
+                Some(x) => x.level,
+                None => return,
+            },
+            Slide::Seek => match &st.track {
+                Some(t) if t.duration > 0.0 => (t.now() / t.duration) as f32,
+                _ => return,
+            },
+            Slide::Tint => (st.cfg.look.tint - 0.3) / 0.65,
+            Slide::IconSize => (st.cfg.bar.icon_size - Bar::ICON_SIZE_MIN) / (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN),
+        };
+        let length = st.track.as_ref().map_or(0.0, |t| t.duration);
+        self.slide_to(s, wheeled(s, v, steps, length));
+        if let Slide::App(exe) = s {
+            for x in self.st.sound.sessions.iter_mut().filter(|x| x.exe == *exe) {
+                x.muted = false;
+            }
+        }
+        self.slide_end(s);
     }
     /// Louder or quieter, and show how much.
     pub fn volume(&mut self, steps: i32) {
@@ -1485,6 +1553,26 @@ mod tests {
         assert_eq!(answer(Some((&home, 1)), &start, 2, true), Answer::Move);
         assert_eq!(answer(Some((&start, 1)), &clips, 1, false), Answer::Open);
         assert_eq!(answer(Some((&clips, 1)), &clips, 2, false), Answer::Move);
+    }
+
+    #[test]
+    fn the_wheel_moves_every_slider() {
+        let near = |a: f32, b: f32| (a - b).abs() < 1e-4;
+        // One notch is two steps.
+        assert!(near(wheeled(&Slide::Volume, 0.5, 2, 0.0), 0.52));
+        assert!(near(wheeled(&Slide::Brightness(1), 0.5, -2, 0.0), 0.45));
+        assert!(near(wheeled(&Slide::Seek, 0.5, 2, 200.0), 0.525));
+        for s in [Slide::Volume, Slide::App("a".into()), Slide::Brightness(1), Slide::Seek, Slide::Tint, Slide::IconSize] {
+            assert_eq!((wheeled(&s, 0.0, -1, 200.0), wheeled(&s, 1.0, 1, 200.0)), (0.0, 1.0));
+        }
+        // Every step is another size, up and down.
+        let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
+        for size in 17..32 {
+            let v = (size as f32 - Bar::ICON_SIZE_MIN) / range;
+            for by in [-1, 1] {
+                assert_eq!((Bar::ICON_SIZE_MIN + range * wheeled(&Slide::IconSize, v, by, 0.0)).round() as i32, size + by);
+            }
+        }
     }
 
     #[test]

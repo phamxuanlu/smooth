@@ -181,6 +181,10 @@ pub struct App {
     pub switch_cursor: Option<(i32, i32)>,
     /// Parts of a wheel step not used yet.
     pub turned: i32,
+    /// The slider the wheel has moved, and when.
+    pub wheeled: Option<(Slide, Instant)>,
+    /// When the wheel last scrolled a list. A slider that comes under the pointer meanwhile is left alone.
+    pub scrolled: Option<Instant>,
     pub grab: crate::input::Grab,
     pub focus_tray: bool,
     pub focus: Option<(isize, Slot, Place)>,
@@ -298,6 +302,8 @@ impl App {
             switch_cursor: None,
             key_used: false,
             turned: 0,
+            wheeled: None,
+            scrolled: None,
             grab: crate::input::Grab::None,
             focus_tray: false,
             focus: None,
@@ -954,7 +960,8 @@ impl App {
             }
             Msg::Sound(s) => {
                 // While a slider is being dragged it knows better.
-                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..));
+                let mine =
+                    matches!(&self.grab, crate::input::Grab::Slide(Slide::Volume | Slide::App(_), ..)) || matches!(&self.wheeled, Some((Slide::App(_), t)) if t.elapsed() < crate::input::SETTLE);
                 if !mine && st.sound != s {
                     let turned = st.sound.device == s.device && (st.sound.volume, st.sound.muted) != (s.volume, s.muted);
                     st.sound = s;
@@ -971,7 +978,8 @@ impl App {
                 }
             }
             Msg::Screens(v) => {
-                if !matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) {
+                let mine = matches!(&self.grab, crate::input::Grab::Slide(Slide::Brightness(_), ..)) || matches!(&self.wheeled, Some((Slide::Brightness(_), t)) if t.elapsed() < crate::input::SETTLE);
+                if !mine {
                     st.screens = v;
                     self.dirty |= topic::SOUND;
                 }
