@@ -244,6 +244,7 @@ Show on the bar = 바에 표시
 No tray icons = 트레이 아이콘 없음
 Pill = 캡슐
 Memory = 메모리
+Computer = 컴퓨터
 Processor = 프로세서
 Disks = 디스크
 Screen time = 화면 사용 시간

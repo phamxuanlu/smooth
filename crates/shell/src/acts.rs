@@ -142,8 +142,9 @@ impl App {
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
+                    if let Some(mut t) = self.st.track.clone() {
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                        self.st.set_track(Some(t));
                         self.dirty |= topic::MEDIA;
                     }
                 }

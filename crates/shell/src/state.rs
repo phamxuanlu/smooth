@@ -348,6 +348,9 @@ pub enum Pill {
     Idle,
 }
 
+/// How long the pill keeps a song after it stopped.
+const SONG_STAYS: Duration = Duration::from_secs(4);
+
 pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
@@ -364,6 +367,8 @@ pub struct State {
     pub editing: bool,
     /// The bar as it would be if the island in hand were let go now.
     pub trial: Option<(Island, Bar)>,
+    /// Look at the pill as if it had nothing to say.
+    pub calm: bool,
     /// Window → app id.
     pub owner: HashMap<isize, String>,
     pub names: HashMap<String, String>,
@@ -378,6 +383,8 @@ pub struct State {
     pub wanted: RefCell<HashSet<String>>,
 
     pub track: Option<os::media::Track>,
+    /// How long the pill still shows a song that no longer plays.
+    pub song_until: Option<Instant>,
     pub players: Vec<os::media::Player>,
     pub cover: Option<(Arc<Pixels>, Rc<Bitmap>, Option<Color>)>,
     pub levels: [f32; os::audio::BANDS],
@@ -470,6 +477,8 @@ impl State {
             icons: Default::default(),
             wanted: Default::default(),
             track: None,
+            song_until: None,
+            calm: false,
             players: vec![],
             cover: None,
             levels: Default::default(),
@@ -625,7 +634,21 @@ impl State {
             own
         }
     }
+    /// Another song, or none, or it was stopped. Between two songs and after a short pause the pill does not twitch;
+    /// after that it is as small as before.
+    pub fn set_track(&mut self, t: Option<os::media::Track>) {
+        let plays = |t: &Option<os::media::Track>| t.as_ref().is_some_and(|t| t.playing);
+        if plays(&t) {
+            self.song_until = None;
+        } else if plays(&self.track) {
+            self.song_until = Some(Instant::now() + SONG_STAYS);
+        }
+        self.track = t;
+    }
     pub fn pill(&self) -> Pill {
+        if self.calm {
+            return Pill::Idle;
+        }
         let now = Instant::now();
         let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
@@ -646,7 +669,7 @@ impl State {
             Pill::Next(start, title.into())
         } else if !self.busy_agents().is_empty() {
             Pill::Agents
-        } else if self.track.is_some() {
+        } else if self.track.is_some() && self.song_until.is_some_and(|t| t > now) {
             Pill::Media
         } else {
             Pill::Idle
@@ -698,6 +721,40 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_stopped_song_leaves_the_pill() {
+        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
+        let song = |playing| {
+            Some(os::media::Track {
+                app: "a".into(),
+                title: "x".into(),
+                artist: String::new(),
+                cover: None,
+                playing,
+                can_seek: false,
+                sources: Default::default(),
+                position: 0.0,
+                duration: 9.0,
+                at: Instant::now(),
+                can_next: true,
+                can_prev: true,
+            })
+        };
+        // One that already rests when the program starts says nothing.
+        st.set_track(song(false));
+        assert_eq!(st.pill(), Pill::Idle);
+        st.set_track(song(true));
+        assert_eq!(st.pill(), Pill::Media);
+        st.set_track(song(false));
+        assert_eq!(st.pill(), Pill::Media, "not at once, the next may follow");
+        let until = st.song_until;
+        st.set_track(song(false));
+        assert_eq!(st.song_until, until, "news about a resting song does not keep it");
+        st.song_until = Some(Instant::now());
+        assert_eq!(st.pill(), Pill::Idle);
+        st.set_track(song(true));
+        assert_eq!(st.pill(), Pill::Media);
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });

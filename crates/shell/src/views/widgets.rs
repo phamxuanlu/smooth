@@ -13,6 +13,8 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+const CARD: f32 = 72.0;
+const PROCESS: f32 = 34.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
@@ -27,6 +29,7 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
+            Island::System => (380.0, computer_plan(st, max).2),
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
@@ -68,9 +71,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::System => computer(ui, a),
         Island::Memory => {
             let s = &st.stats;
-            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
+            let v = memory(st);
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, v, tr("in use"));
             top(ui, a, true);
@@ -114,18 +118,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
             title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
             for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
-                ui.p.fill(b, 3.5, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+                disk(ui, a.cut_top(CARD), d);
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
@@ -162,6 +155,73 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         _ => {}
+    }
+}
+
+/// A name, what there is to say about it, and how full it is.
+fn meter(ui: &mut Ui, r: Rect, name: &str, right: &str, v: f32) -> Rect {
+    let (c, r) = (ui.c, r.inset(0.0, 4.0));
+    ui.card(r);
+    let mut q = r.inset(14.0, 11.0);
+    let mut t = q.cut_top(20.0);
+    ui.right(right, t.cut_right(180.0), 12.0, 400, c.dim);
+    ui.text(name, t, 13.0, 600, c.text);
+    let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
+    ui.p.fill(b, 3.5, c.track);
+    ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
+    r
+}
+fn disk(ui: &mut Ui, r: Rect, d: &smooth_platform::stats::Disk) {
+    let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
+    let right = format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free)));
+    let r = meter(ui, r, &name, &right, filled(d));
+    ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+}
+
+/// How many disks and processes fit into the panel of the whole computer, and its height.
+fn computer_plan(st: &State, max: f32) -> (usize, usize, f32) {
+    const HEAD: f32 = 34.0;
+    // The title, the processor and the memory.
+    let base = PAD * 2.0 + 34.0 + CARD * 2.0;
+    let disks = (((max - base) / CARD).max(0.0) as usize).min(st.stats.disks.len());
+    let h = base + disks as f32 * CARD;
+    let rows = (((max - h - HEAD) / PROCESS).max(0.0) as usize).min(TOP);
+    (disks, rows, if rows > 0 { h + HEAD + rows as f32 * PROCESS } else { h })
+}
+fn computer(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let (disks, rows, _) = computer_plan(st, a.h + PAD * 2.0);
+    title(ui, &mut a, tr("Computer"), "");
+    a.cut_top(4.0);
+    let r = a.cut_top(CARD).inset(0.0, 4.0);
+    ui.card(r);
+    let mut q = r.inset(14.0, 9.0);
+    let mut t = q.cut_left(120.0);
+    ui.text(tr("Processor"), t.cut_top(18.0), 13.0, 600, c.text);
+    ui.text(&percent(st.stats.cpu), t, 21.0, 600, c.text);
+    let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+    while h.len() < 60 {
+        h.insert(0, 0.0);
+    }
+    ui.p.chart(q, &h, 2.0, load_color(&c, st.stats.cpu), true);
+    let v = memory(st);
+    let used = format!("{} · {} / {}", percent(v), bytes(st.stats.mem_used), bytes(st.stats.mem_total));
+    meter(ui, a.cut_top(CARD), tr("Memory"), &used, v);
+    for d in &st.stats.disks[..disks] {
+        disk(ui, a.cut_top(CARD), d);
+    }
+    if rows == 0 {
+        return;
+    }
+    a.cut_top(6.0);
+    ui.text(tr("Works the hardest"), a.cut_top(28.0), 12.5, 600, c.dim);
+    for p in st.top.iter().take(rows) {
+        let mut r = a.cut_top(PROCESS);
+        ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(24.0).center(22.0, 22.0));
+        r.cut_left(10.0);
+        ui.right(&bytes(p.memory), r.cut_right(74.0), 12.5, 400, c.dim);
+        ui.right(&share(p.cpu), r.cut_right(58.0), 12.5, 600, c.text);
+        ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
     }
 }
 
@@ -558,6 +618,21 @@ mod tests {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn the_panel_of_the_computer_fits_on_every_screen() {
+        let mut st = example();
+        for n in 0..12 {
+            for h in (420..1200).step_by(7) {
+                let ctx = Ctx { w: 1366.0, h: h as f32, monitor: 1, apps: 1 };
+                let (w, max) = (What::Widget(Island::System), ctx.h - 90.0);
+                let plan = computer_plan(&st, max);
+                assert!(size(&st, ctx, &w).1 <= max, "{n} disks on {h}");
+                assert_eq!(computer_plan(&st, plan.2), plan, "drawn as it was measured");
+            }
+            st.stats.disks.push(smooth_platform::stats::Disk { letter: (b'C' + n) as char, ..Default::default() });
+        }
     }
 
     #[test]

@@ -243,6 +243,7 @@ Show on the bar = Zobrazit na liště
 No tray icons = Žádné aktivní ikony v oznamovací oblasti
 Pill = Pilulka
 Memory = Paměť
+Computer = Počítač
 Processor = Procesor
 Disks = Disky
 Screen time = Čas u obrazovky

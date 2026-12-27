@@ -699,10 +699,8 @@ impl App {
         }
     }
 
-    /// The islands of a screen while nothing is open: left edges and widths.
-    fn resting(&self, n: usize) -> Vec<(Island, f32, f32)> {
-        let mut ctx = self.screens[n].ctx;
-        crate::layout::islands(&self.st, &self.gfx.shared, &mut ctx, None).into_iter().map(|(i, r)| (i, r.x, r.w)).collect()
+    fn resting(&mut self, n: usize) -> Vec<(Island, f32, f32)> {
+        crate::layout::resting(&mut self.st, &self.gfx.shared, self.screens[n].ctx)
     }
     /// The layout to try things out with. The first time all islands get a place where they are.
     fn trial(&mut self, n: usize, i: Island) -> &mut Bar {

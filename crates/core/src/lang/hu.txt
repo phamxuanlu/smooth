@@ -243,6 +243,7 @@ Show on the bar = Megjelenítés a sávon
 No tray icons = Nincsenek tálcaikonok
 Pill = Pirula
 Memory = Memória
+Computer = Számítógép
 Processor = Processzor
 Disks = Lemezek
 Screen time = Képernyőidő

@@ -179,11 +179,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "bar-free" => {
             use smooth_core::layout::{Anchor, Place};
             st.editing = true;
-            for (i, from, off) in [(Island::Status, Anchor::Right, 0.0), (Island::Cpu, Anchor::Left, 0.0), (Island::Apps, Anchor::Middle, -220.0), (Island::Pill, Anchor::Middle, 300.0)] {
+            for (i, from, off) in [
+                (Island::Status, Anchor::Right, 0.0),
+                (Island::Cpu, Anchor::Left, 0.0),
+                (Island::System, Anchor::Left, 260.0),
+                (Island::Apps, Anchor::Middle, -220.0),
+                (Island::Pill, Anchor::Middle, 300.0),
+            ] {
                 st.cfg.bar.places.insert(i, Place { from, off });
             }
             st.cfg.bar.widths.insert(Island::Cpu, 240.0);
-            st.cfg.bar.order = vec![Island::Cpu, Island::Apps, Island::Pill, Island::Status];
+            st.cfg.bar.order = vec![Island::Cpu, Island::System, Island::Apps, Island::Pill, Island::Status];
             let split =
                 |t: &Task| t.windows.iter().map(|w| Task { id: smooth_core::tasks::button(&t.id, "", *w, smooth_core::config::IconPer::Window), windows: vec![*w], pinned: t.pinned }).collect();
             st.tasks = st.tasks.iter().flat_map(|t| if t.windows.is_empty() { vec![t.clone()] } else { split(t) }).collect();

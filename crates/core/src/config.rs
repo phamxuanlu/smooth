@@ -101,6 +101,8 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    /// Memory, processor and disks in one.
+    System,
     Memory,
     Cpu,
     Disk,
@@ -118,6 +120,7 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::System,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
@@ -233,6 +236,19 @@ impl Bar {
 }
 
 impl Bar {
+    /// Switch an island on or off. The one for the whole computer takes the place of those it sums up.
+    pub fn toggle_island(&mut self, i: Island) {
+        if self.order.contains(&i) {
+            return self.order.retain(|x| *x != i);
+        }
+        let parts = [Island::Disk, Island::Memory, Island::Cpu];
+        let Some(at) = self.order.iter().position(|x| i == Island::System && parts.contains(x)) else { return self.order.push(i) };
+        if let Some(p) = self.places.get(&self.order[at]).copied() {
+            self.places.insert(i, p);
+        }
+        self.order[at] = i;
+        self.order.retain(|x| !parts.contains(x));
+    }
     /// Remember a row of islands, each with its left edge and width, on a screen of that width.
     pub fn keep(&mut self, row: &[(Island, f32, f32)], width: f32, margin: f32) {
         for (i, x, w) in row {
@@ -553,6 +569,21 @@ mod tests {
         c.bar.widths.insert(Pill, f32::NAN);
         c.repair();
         assert_eq!(c.bar.widths.len(), 1);
+    }
+    #[test]
+    fn one_island_takes_the_place_of_those_it_sums_up() {
+        use Island::*;
+        let mut b = Bar { order: vec![Apps, Disk, Memory, Cpu, Pill, Status], ..Default::default() };
+        b.places.insert(Disk, Place { from: crate::layout::Anchor::Middle, off: 80.0 });
+        b.toggle_island(System);
+        assert_eq!((&b.order[..], b.places[&System].off), (&[Apps, System, Pill, Status][..], 80.0));
+        // They can still stand next to it.
+        b.toggle_island(Cpu);
+        b.toggle_island(System);
+        assert_eq!(b.order, [Apps, Pill, Status, Cpu]);
+        b.order.pop();
+        b.toggle_island(System);
+        assert_eq!(b.order, [Apps, Pill, Status, System]);
     }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {

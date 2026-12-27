@@ -78,6 +78,7 @@ pub fn draw(ui: &mut Ui, i: Island) {
         // Without words on it, it says them when pointed at.
         s.tip = match i {
             Island::Ai if st.cfg.ai.detail == Detail::Rings => Some(s.detail.clone()),
+            Island::System => Some(s.detail.clone()),
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
@@ -121,6 +122,11 @@ pub fn layout(ui: &mut Ui) {
 fn detail(st: &State, i: Island) -> String {
     let s = &st.stats;
     match i {
+        Island::System => {
+            let disk = s.disks.first().map(|d| format!("{}: {}", d.letter, tr("{} free").replace("{}", &bytes(d.free))));
+            let memory = format!("{} {}", tr("Memory"), percent(memory(st)));
+            disk.into_iter().chain([memory, format!("{} {}", tr("Processor"), percent(s.cpu))]).collect::<Vec<_>>().join(" · ")
+        }
         Island::Memory if s.mem_total > 0 => format!("{}, {}", percent(s.mem_used as f32 / s.mem_total as f32), bytes(s.mem_used)),
         Island::Cpu => percent(s.cpu),
         Island::Disk => s.disks.first().map_or(String::new(), |d| match st.cfg.bar.disk {
@@ -163,6 +169,7 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
             Pill::Media => (st.track.as_ref().map(|t| format!("{} – {}", t.title, t.artist))?, Act::Toggle(What::Home)),
             _ => (tr("Home").to_string(), Act::Toggle(What::Home)),
         }),
+        Island::System => w("Computer"),
         Island::Memory => w("Memory"),
         Island::Cpu => w("Processor"),
         Island::Disk => w("Disks"),
@@ -184,6 +191,18 @@ fn on_bar(st: &State) -> impl Iterator<Item = (&smooth_core::usage::Plan, smooth
 
 pub fn percent(v: f32) -> String {
     smooth_core::i18n::percent((v.clamp(0.0, 1.0) * 100.0).round() as u32)
+}
+/// How much of the memory is in use.
+pub fn memory(st: &State) -> f32 {
+    st.stats.mem_used as f32 / st.stats.mem_total.max(1) as f32
+}
+/// How full a disk is.
+pub fn filled(d: &smooth_platform::stats::Disk) -> f32 {
+    if d.total > 0 {
+        1.0 - d.free as f32 / d.total as f32
+    } else {
+        0.0
+    }
 }
 pub fn load_color(c: &Palette, v: f32) -> Color {
     if v > 0.92 {
@@ -372,9 +391,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     }
     f.gap(10.0);
     match i {
+        Island::System => {
+            // Only the rings: the numbers are in the panel, and in the words shown when pointing at it.
+            for (n, (v, glyph)) in [(st.stats.disks.first().map_or(0.0, filled), g::DISK), (memory(st), g::MEMORY), (st.stats.cpu, g::CPU)].into_iter().enumerate() {
+                f.gap(if n > 0 { 8.0 } else { 0.0 });
+                gauge(f, v, glyph);
+            }
+        }
         Island::Memory => {
             let s = &st.stats;
-            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
+            let v = memory(st);
             gauge(f, v, g::MEMORY);
             f.gap(8.0);
             f.sized(&percent(v), "88%", 13.0, 600, c.text);
@@ -399,8 +425,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let d = st.stats.disks.first().cloned().unwrap_or_default();
             match st.cfg.bar.disk {
                 DiskShows::Free => {
-                    let v = if d.total > 0 { 1.0 - d.free as f32 / d.total as f32 } else { 0.0 };
-                    gauge(f, v, g::DISK);
+                    gauge(f, filled(&d), g::DISK);
                     f.gap(8.0);
                     f.text(&bytes(d.free), 13.0, 600, c.text);
                     f.gap(5.0);

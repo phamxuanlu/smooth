@@ -100,6 +100,15 @@ pub fn islands(st: &State, sh: &Shared, ctx: &mut Ctx, grown: Option<(Island, (f
     placed.into_iter().map(place).collect()
 }
 
+/// The islands while nothing is open and the pill has nothing to say: left edges and widths. This is what is kept as
+/// the user's layout, or who was pushed aside by a song would never come back.
+pub fn resting(st: &mut State, sh: &Shared, mut ctx: Ctx) -> Vec<(Island, f32, f32)> {
+    let calm = std::mem::replace(&mut st.calm, true);
+    let row = islands(st, sh, &mut ctx, None);
+    st.calm = calm;
+    row.into_iter().map(|(i, r)| (i, r.x, r.w)).collect()
+}
+
 /// How narrow an island can be, and how wide it is when nobody has changed that.
 pub fn widths(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
     if i == Island::Apps {
@@ -300,6 +309,24 @@ mod tests {
         let w = before.last().unwrap().1.right() - before[0].1.x + 2.0 * MARGIN + GAP + bar::H;
         let v = islands(&st, &sh, &mut screen(w, 864.0).0, None);
         assert_eq!(v[v.len() - 2].1.right() + GAP, v[v.len() - 1].1.x);
+    }
+    #[test]
+    fn a_layout_made_during_a_song_is_not_spread_out_afterwards() {
+        let sh = shared();
+        let (ctx, mut st) = screen(1920.0, 1080.0);
+        let place = |st: &State| islands(st, &sh, &mut ctx.clone(), None);
+        st.cfg.bar.order = vec![Island::Apps, Island::System, Island::Pill, Island::Status];
+        let row = resting(&mut st, &sh, ctx);
+        st.cfg.bar.keep(&row, ctx.w, MARGIN);
+        let before = place(&st);
+        // The pill grows and pushes the others away.
+        st.volume_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(600));
+        assert_ne!(place(&st), before);
+        let mut bar = st.cfg.bar.clone();
+        bar.keep(&resting(&mut st, &sh, ctx), ctx.w, MARGIN);
+        st.cfg.bar = bar;
+        st.volume_until = None;
+        assert_eq!(place(&st), before);
     }
     #[test]
     fn a_full_bar_gives_up_widgets_before_apps() {

@@ -242,6 +242,7 @@ Show on the bar = Pokaż na pasku
 No tray icons = Brak aktywnych ikon zasobnika
 Pill = Pigułka
 Memory = Pamięć
+Computer = Komputer
 Processor = Procesor
 Disks = Dyski
 Screen time = Czas przed ekranem

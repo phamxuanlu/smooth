@@ -245,6 +245,7 @@ Show on the bar = 顯示在工具列上
 No tray icons = 沒有系統匣圖示
 Pill = 膠囊列
 Memory = 記憶體
+Computer = 電腦
 Processor = 處理器
 Disks = 磁碟
 Screen time = 螢幕使用時間

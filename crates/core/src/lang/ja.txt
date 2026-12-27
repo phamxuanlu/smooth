@@ -245,6 +245,7 @@ Show on the bar = バーに表示
 No tray icons = トレイアイコンはありません
 Pill = ピル
 Memory = メモリ
+Computer = コンピューター
 Processor = CPU
 Disks = ディスク
 Screen time = 使用時間

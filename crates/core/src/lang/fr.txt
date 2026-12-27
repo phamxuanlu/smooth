@@ -243,6 +243,7 @@ Show on the bar = Afficher sur la barre
 No tray icons = Aucune icône dans la zone de notification
 Pill = Pilule
 Memory = Mémoire
+Computer = Ordinateur
 Processor = Processeur
 Disks = Disques
 Screen time = Temps d'écran

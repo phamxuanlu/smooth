@@ -245,6 +245,7 @@ Show on the bar = 在栏上显示
 No tray icons = 没有托盘图标
 Pill = 胶囊
 Memory = 内存
+Computer = 电脑
 Processor = 处理器
 Disks = 磁盘
 Screen time = 屏幕使用时间

@@ -196,6 +196,8 @@ each has a place of its own in `bar.places`, counted from the edge of the screen
 screens of any width. `core/layout.rs` moves apart what would overlap (`scatter`). An island that is still being dragged is in `State::trial`,
 and in the settings only when it is let go. `bar.widths` can make an island wider than its content; only the apps can be made narrower, and show
 the rest behind a button.
+What is kept is the layout with the pill at rest (`layout::resting`). A song or a notification makes the pill wider and pushes others aside, and
+that must not become their place. For the same reason a song that is paused leaves the pill after a few seconds (`State::song_until`).
 
 A button of the apps stands for an app, a profile or a window (`bar.icon_per`). `Task::id` is that button, `Task::app` the app it belongs to:
 pins, icons and names go by the app. The order of the buttons of one app lasts as long as their windows.
