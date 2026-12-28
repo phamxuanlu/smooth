@@ -200,6 +200,7 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "bar-world" => {
             st.cfg.ai.detail = smooth_core::config::Detail::Icons;
+            st.accounts[0].seen -= 86400;
             st.cfg.bar.order = vec![Island::Markets, Island::Pill, Island::News, Island::Ai, Island::Status];
             return Some(vec![]);
         }

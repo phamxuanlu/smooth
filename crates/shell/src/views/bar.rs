@@ -136,7 +136,12 @@ fn detail(st: &State, i: Island) -> String {
         }),
         Island::Network => format!("{} {}, {} {}", tr("Download"), speed(s.down), tr("Upload"), speed(s.up)),
         Island::Ai => {
-            let all: Vec<_> = on_bar(st).map(|(p, w)| format!("{} {}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))).collect();
+            let all: Vec<_> = on_bar(st)
+                .map(|(p, w)| {
+                    let old = if p.old(utc(st)) { format!(" ({})", tr("Last seen {} ago").replace("{}", &span(utc(st) - p.seen))) } else { String::new() };
+                    format!("{} {}{old}", p.name, percent(st.cfg.ai.shown(w.used / 100.0)))
+                })
+                .collect();
             let what = if st.cfg.ai.count == Count::Left && !all.is_empty() { format!("{} ", tr("Left:")) } else { String::new() };
             what + &all.join(", ")
         }
@@ -472,11 +477,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             for (p, w) in on_bar(st) {
                 let v = w.used / 100.0;
                 let shown = cfg.shown(v);
+                // Numbers from long ago look like it.
+                let old = p.old(utc(st));
                 f.gap(if any { 12.0 } else { 0.0 });
                 any = true;
                 if cfg.detail == Detail::Icons {
                     f.add(22.0, |ui, r| match st.app_of_maker(&p.maker) {
-                        Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(22.0, 22.0)),
+                        Some(a) => match st.icon(&a.id) {
+                            Some(b) => ui.p.image_fit(&b, r.center(22.0, 22.0), if old { 0.45 } else { 1.0 }),
+                            None => letter(ui.p, &c, &p.name, r.center(22.0, 22.0)),
+                        },
                         None => letter(ui.p, &c, &p.name, r.center(22.0, 22.0)),
                     });
                 } else {
@@ -488,7 +498,19 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(5.0);
                 }
                 // Without a ring the number has to warn.
-                f.sized(&percent(shown), "88%", 13.0, 600, if cfg.detail == Detail::Icons && v > 0.8 { load_color(&c, v) } else { c.text });
+                f.sized(
+                    &percent(shown),
+                    "88%",
+                    13.0,
+                    600,
+                    if old {
+                        c.faint
+                    } else if cfg.detail == Detail::Icons && v > 0.8 {
+                        load_color(&c, v)
+                    } else {
+                        c.text
+                    },
+                );
             }
             if !any {
                 f.icon(g::BOLT, 14.0, c.dim);

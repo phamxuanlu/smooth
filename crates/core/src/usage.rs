@@ -71,6 +71,10 @@ impl Window {
 }
 
 impl Plan {
+    /// Nobody has written anything for as long as the shortest limits last: the numbers may be quite different by now.
+    pub fn old(&self, now: i64) -> bool {
+        self.seen > 0 && now - self.seen > 5 * 3600
+    }
     /// The one number that stands for the whole plan.
     pub fn main(&self, which: Number, now: i64) -> Option<Window> {
         // A limit on everything says more than one on a single model.
@@ -303,6 +307,12 @@ mod tests {
     use super::*;
     fn win(used: f32, resets_at: i64, length: i64) -> Window {
         Window { label: String::new(), used, resets_at, length }
+    }
+    #[test]
+    fn knows_old_numbers() {
+        let p = |seen| Plan { seen, ..Default::default() };
+        assert!(p(DAY).old(4 * DAY) && !p(DAY).old(DAY + 3600));
+        assert!(!p(0).old(DAY), "nobody said when");
     }
     #[test]
     fn reads_claude() {
