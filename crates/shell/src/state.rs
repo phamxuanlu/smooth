@@ -241,6 +241,8 @@ pub enum Act {
     Autostart(bool),
     Claude(Claude),
     /// Ask for a new version now.
+    /// Show this one of the towns.
+    ShowTown(usize),
     LookForUpdate,
     Update,
     ColorPicker,
@@ -423,7 +425,10 @@ pub struct State {
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
-    pub weather: Option<Weather>,
+    /// The weather of each town that has answered.
+    pub weather: Vec<(Town, Weather)>,
+    /// Which of the towns the panel shows.
+    pub town: usize,
     pub towns: Vec<Town>,
     pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
@@ -471,6 +476,13 @@ pub struct State {
 }
 
 impl State {
+    pub fn weather_in(&self, t: &Town) -> Option<&Weather> {
+        self.weather.iter().find(|w| w.0.same(t)).map(|w| &w.1)
+    }
+    /// That of the town on the bar.
+    pub fn weather_here(&self) -> Option<&Weather> {
+        self.weather_in(self.cfg.weather.town.as_ref()?)
+    }
     pub fn new(cfg: Config, look: os::util::SystemLook) -> State {
         let accent = smooth_core::color::rgb(0x7aa2f7);
         let now = os::util::local_now();
@@ -521,7 +533,8 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
-            weather: None,
+            weather: vec![],
+            town: 0,
             towns: vec![],
             events: vec![],
             own: vec![],

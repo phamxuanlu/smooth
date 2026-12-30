@@ -375,7 +375,7 @@ impl App {
             Act::Town(t) => {
                 self.st.drafts.insert(Field::Town, TextBox::default());
                 self.set_field(None);
-                self.set(|c| c.weather.town = Some(t));
+                self.set(|c| c.weather.add(t));
             }
             Act::Follow(f) => {
                 self.st.drafts.insert(Field::Symbol, TextBox::default());
@@ -405,6 +405,10 @@ impl App {
                 self.after(Tick::Limits, 0);
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
+            }
+            Act::ShowTown(i) => {
+                self.st.town = i;
+                self.dirty |= topic::WEATHER;
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
@@ -581,7 +585,7 @@ impl App {
                 if let Some(t) = self.st.towns.first().cloned() {
                     clear(self);
                     self.set_field(None);
-                    self.set(|c| c.weather.town = Some(t));
+                    self.set(|c| c.weather.add(t));
                 }
             }
             Field::Calendar => {

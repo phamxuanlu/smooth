@@ -540,6 +540,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
+    let town = |name: &str, region: &str, lat, lon| Town { name: name.into(), region: region.into(), lat, lon };
+    cfg.weather.more = vec![town("Thành phố Hồ Chí Minh", "Việt Nam", 10.8, 106.6), town("Tromsø", "Troms, Norge", 69.6, 18.9), town("Porto", "Portugal", 41.1, -8.6)];
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
@@ -698,7 +700,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
-    st.weather = Some(Weather {
+    let sky = Weather {
         temp: 17.0,
         feels: 15.4,
         wind: 14.0,
@@ -707,7 +709,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         day: true,
         hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
-    });
+    };
+    let skies = [(17.0, Sky::Partly), (27.0, Sky::Clear), (-3.0, Sky::Snow), (9.0, Sky::Rain)];
+    st.weather = st.cfg.weather.towns().zip(skies).map(|(t, (temp, s))| (t.clone(), Weather { temp, sky: s, ..sky.clone() })).collect();
     let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
     st.accounts = vec![

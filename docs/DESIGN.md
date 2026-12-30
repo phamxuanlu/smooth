@@ -283,6 +283,9 @@ process means nothing. An app counts as gone when its entry is, and only then do
 
 ## Updating
 
+**This build does not do it**: `release::LOOKS` is off. What is published in the original repository would replace the program and take its
+additions away, so GitHub is never asked and nothing offers a new version. With `LOOKS` on, everything below holds.
+
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
 

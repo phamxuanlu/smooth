@@ -295,8 +295,43 @@ pub struct Home {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WeatherCfg {
-    pub town: Option<Town>,
     pub units: Units,
+    /// The town on the bar.
+    pub town: Option<Town>,
+    /// The others, in the panel only.
+    pub more: Vec<Town>,
+}
+impl WeatherCfg {
+    /// More than this do not fit into the panel.
+    pub const MOST: usize = 8;
+    pub fn towns(&self) -> impl Iterator<Item = &Town> {
+        self.town.iter().chain(&self.more)
+    }
+    pub fn add(&mut self, t: Town) {
+        if self.towns().count() >= Self::MOST || self.towns().any(|x| x.same(&t)) {
+            return;
+        }
+        match self.town {
+            None => self.town = Some(t),
+            Some(_) => self.more.push(t),
+        }
+    }
+    /// When the one on the bar goes, the next takes its place.
+    pub fn remove(&mut self, t: &Town) {
+        self.more.retain(|x| !x.same(t));
+        if self.town.as_ref().is_some_and(|x| x.same(t)) {
+            self.town = (!self.more.is_empty()).then(|| self.more.remove(0));
+        }
+    }
+    /// Puts a town on the bar, and the one that was there first among the others.
+    pub fn lead(&mut self, t: &Town) {
+        if let Some(i) = self.more.iter().position(|x| x.same(t)) {
+            let t = self.more.remove(i);
+            if let Some(was) = self.town.replace(t) {
+                self.more.insert(0, was);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -422,7 +457,7 @@ impl Default for Home {
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
+        Self { units: Units::Celsius, town: None, more: vec![] }
     }
 }
 impl Default for SearchCfg {
@@ -555,6 +590,8 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        let more = std::mem::take(&mut self.weather.more);
+        more.into_iter().for_each(|t| self.weather.add(t));
         let mut seen = std::collections::HashSet::new();
         self.markets.watch.retain(|w| markets::is_symbol(&w.symbol) && seen.insert(w.symbol.clone()));
         self.markets.watch.truncate(markets::MOST);
@@ -580,6 +617,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn follows_several_towns() {
+        let town = |name: &str, lat| Town { name: name.into(), region: String::new(), lat, lon: 105.0 };
+        let (a, b, c) = (town("A", 1.0), town("B", 2.0), town("C", 3.0));
+        let mut w = WeatherCfg::default();
+        for t in [&a, &b, &c, &b] {
+            w.add(t.clone());
+        }
+        let names = |w: &WeatherCfg| w.towns().map(|t| t.name.as_str()).collect::<String>();
+        assert_eq!(names(&w), "ABC");
+        w.lead(&c);
+        assert_eq!(names(&w), "CAB");
+        w.remove(&c);
+        assert_eq!(names(&w), "AB");
+        let mut cfg = Config { weather: w.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string(&cfg).unwrap()).weather, w);
+        // A file from before there could be several, and one somebody has written too much into.
+        let old = "[weather]\nunits = \"celsius\"\n[weather.town]\nname = \"A\"\nregion = \"\"\nlat = 1.0\nlon = 105.0";
+        assert_eq!(names(&Config::parse(old).weather), "A");
+        cfg.weather.more = (0..20).map(|i| town("D", 10.0 + (i / 2) as f64)).collect();
+        cfg.repair();
+        assert_eq!(names(&cfg.weather), "ADDDDDDD");
+        w.remove(&a);
+        w.remove(&b);
+        assert_eq!(names(&w), "");
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");

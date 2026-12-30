@@ -53,7 +53,8 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
-    Weather(Option<Weather>),
+    /// The towns asked about, and what came of each. Nothing if there was no answer.
+    Weather(Vec<Town>, Vec<Option<Weather>>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
@@ -323,13 +324,19 @@ pub fn files(link: &Link, query: String) {
     });
 }
 
-pub fn weather(link: &Link, t: &Town) {
+/// All towns in one question.
+pub fn weather(link: &Link, towns: Vec<Town>) {
+    let all = |f: fn(&Town) -> f64| towns.iter().map(|t| format!("{:.3}", f(t))).collect::<Vec<_>>().join(",");
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
-        t.lat, t.lon
+        "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
+        all(|t| t.lat),
+        all(|t| t.lon)
     );
     let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    thread("weather", move || {
+        let found = os::web::get(&url).map(|j| feeds::weather(&j)).unwrap_or_default();
+        link.send(Msg::Weather(towns, found));
+    });
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.

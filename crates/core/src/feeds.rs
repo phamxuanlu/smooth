@@ -10,6 +10,12 @@ pub struct Town {
     pub lat: f64,
     pub lon: f64,
 }
+impl Town {
+    /// Its name depends on the language it was looked up in, its place does not.
+    pub fn same(&self, t: &Town) -> bool {
+        (self.lat - t.lat).abs() < 0.001 && (self.lon - t.lon).abs() < 0.001
+    }
+}
 
 /// Open-Meteo's geocoding answer: every town of that name, so the user can pick.
 pub fn towns(json: &str) -> Vec<Town> {
@@ -63,8 +69,15 @@ pub struct Weather {
     pub days: Vec<(Date, f32, f32, Sky)>,
 }
 
-pub fn weather(json: &str) -> Option<Weather> {
-    let v: Value = serde_json::from_str(json).ok()?;
+/// The answer for one town is an object, that for several a list in the order of the question.
+pub fn weather(json: &str) -> Vec<Option<Weather>> {
+    match serde_json::from_str(json) {
+        Ok(Value::Array(v)) => v.iter().map(one_weather).collect(),
+        Ok(v) => vec![one_weather(&v)],
+        Err(_) => vec![],
+    }
+}
+fn one_weather(v: &Value) -> Option<Weather> {
     let c = v.get("current")?;
     let f = |x: &Value| x.as_f64().unwrap_or(0.0) as f32;
     let now = c["time"].as_str()?;
@@ -149,14 +162,15 @@ mod tests {
     }
     #[test]
     fn reads_weather() {
-        let w = weather(
-            r#"{"current":{"time":"2026-12-24T11:15","temperature_2m":5.1,"apparent_temperature":2.0,"wind_speed_10m":9,"relative_humidity_2m":80,"weather_code":61,"is_day":1},
+        let json = r#"{"current":{"time":"2026-12-24T11:15","temperature_2m":5.1,"apparent_temperature":2.0,"wind_speed_10m":9,"relative_humidity_2m":80,"weather_code":61,"is_day":1},
           "hourly":{"time":["2026-12-24T10:00","2026-12-24T11:00","2026-12-24T12:00"],"temperature_2m":[4,5,6],"weather_code":[3,61,0],"precipitation_probability":[1,2,3]},
-          "daily":{"time":["2026-12-24"],"temperature_2m_min":[1],"temperature_2m_max":[7],"weather_code":[95]}}"#,
-        )
-        .unwrap();
+          "daily":{"time":["2026-12-24"],"temperature_2m_min":[1],"temperature_2m_max":[7],"weather_code":[95]}}"#;
+        let w = weather(json).remove(0).unwrap();
         assert_eq!((w.sky, w.hours.len(), w.hours[0].0, w.days[0].3), (Sky::Rain, 2, 11, Sky::Storm));
-        assert!(weather("{}").is_none());
+        assert_eq!(weather("{}"), [None]);
+        assert_eq!(weather("?"), []);
+        // Several towns, one of them without an answer.
+        assert_eq!(weather(&format!("[{json},{{}},{json}]")), [Some(w.clone()), None, Some(w)]);
     }
     #[test]
     fn reads_contributions() {

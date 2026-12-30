@@ -2,8 +2,9 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::config::{Count, Island, Seat, WeatherCfg};
 use smooth_core::date::{Date, DAY};
+use smooth_core::feeds::Town;
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -15,13 +16,14 @@ const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
 const CARD: f32 = 72.0;
 const PROCESS: f32 = 34.0;
+const TOWN: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
-        What::Weather => (400.0, 376.0),
+        What::Weather => (400.0, 384.0 + town_cells(st).div_ceil(2) as f32 * TOWN),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -261,10 +263,47 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     }
 }
 
+/// Every town, and a place to add one.
+fn town_cells(st: &State) -> usize {
+    (st.cfg.weather.towns().count() + 1).min(WeatherCfg::MOST)
+}
+fn towns(ui: &mut Ui, mut a: Rect, shown: &Town) {
+    let (st, c) = (ui.st, ui.c);
+    let cells: Vec<Rect> = (0..town_cells(st).div_ceil(2)).flat_map(|_| a.cut_top(TOWN).columns(2, 6.0)).map(|r| r.inset(0.0, 3.0)).collect();
+    let mut free = cells.into_iter();
+    for ((i, t), r) in st.cfg.weather.towns().enumerate().zip(&mut free) {
+        let on = t.same(shown);
+        ui.p.fill(r, 12.0, if on { c.raised } else { c.card });
+        let mut q = r.inset(10.0, 0.0);
+        let Some(w) = st.weather_in(t) else {
+            ui.text(&t.name, q, 12.5, 400, c.faint);
+            continue;
+        };
+        ui.p.text(sky_glyph(w.sky, w.day), q.cut_left(26.0), Ui::style(15.0, 400, c.text, smooth_compose::Align::Left));
+        ui.right(&degrees(st, w.temp), q.cut_right(38.0), 13.0, 600, c.text);
+        ui.text(&t.name, q, 12.5, if on { 600 } else { 400 }, c.text);
+        let s = ui.spot(r, &t.name, 12.0, Act::ShowTown(i));
+        s.role = Role::Radio(on);
+        s.detail = format!("{}, {}", degrees(st, w.temp), sky_name(w.sky));
+        s.tip = Some(t.region.clone()).filter(|x| !x.is_empty());
+    }
+    if st.cfg.weather.towns().count() < WeatherCfg::MOST {
+        if let Some(r) = free.next() {
+            let mut q = r.inset(10.0, 0.0);
+            ui.p.icon(g::ADD, q.cut_left(26.0).center(14.0, 14.0), 12.0, c.dim);
+            ui.text(tr("Add a town"), q, 12.5, 400, c.dim);
+            ui.spot(r, tr("Add a town"), 12.0, Act::Open(What::Settings(Page::Feeds)));
+        }
+    }
+}
+
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(w) = &st.weather else { return };
-    let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
+    let all: Vec<_> = st.cfg.weather.towns().filter_map(|t| Some((t, st.weather_in(t)?))).collect();
+    let chosen = st.cfg.weather.towns().nth(st.town);
+    let Some((town, w)) = all.iter().find(|x| Some(x.0) == chosen).or(all.first()).copied() else { return };
+    towns(ui, a.cut_bottom(town_cells(st).div_ceil(2) as f32 * TOWN), town);
+    let town = town.name.as_str();
     let mut h = a.cut_top(64.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);

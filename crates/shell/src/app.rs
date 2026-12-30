@@ -15,7 +15,7 @@ use smooth_core::config::{Agents, Config, DiskShows, Edge, Glass, Hide, Island, 
 use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::news::Story;
-use smooth_core::release::{Memory, News, Version};
+use smooth_core::release::{Memory, News, Version, LOOKS};
 use smooth_core::stash::StashKind;
 use smooth_core::store::{self, KeptTimer};
 use smooth_core::tray_menu::{self, Foreground, MenuFocus};
@@ -684,8 +684,9 @@ impl App {
                 self.after(Tick::Rescan, 10_000);
             }
             Tick::Weather => {
-                if let Some(t) = &self.st.cfg.weather.town {
-                    jobs::weather(&self.link, t);
+                let towns: Vec<_> = self.st.cfg.weather.towns().cloned().collect();
+                if !towns.is_empty() {
+                    jobs::weather(&self.link, towns);
                     self.after(Tick::Weather, 30 * 60_000);
                 }
             }
@@ -1148,14 +1149,21 @@ impl App {
                     self.dirty |= topic::SEARCH;
                 }
             }
-            Msg::Weather(w) => match w {
-                Some(w) => {
-                    st.weather = Some(w);
-                    self.dirty |= topic::WEATHER;
-                }
+            Msg::Weather(towns, found) => {
                 // Perhaps there is no network yet.
-                None => self.later(Tick::Weather, 60_000),
-            },
+                let failed = found.iter().flatten().count() < towns.len();
+                for (t, w) in towns.into_iter().zip(found).filter_map(|(t, w)| Some((t, w?))) {
+                    st.weather.retain(|x| !x.0.same(&t));
+                    // It may have been removed meanwhile.
+                    if st.cfg.weather.towns().any(|x| x.same(&t)) {
+                        st.weather.push((t, w));
+                    }
+                }
+                self.dirty |= topic::WEATHER;
+                if failed {
+                    self.later(Tick::Weather, 60_000);
+                }
+            }
             Msg::Towns(v) => {
                 st.towns = v;
                 self.dirty |= topic::VIEW;
@@ -1808,6 +1816,7 @@ impl App {
                     _ => {}
                 }
             }
+            What::Weather => self.st.town = 0,
             What::Update if self.st.update.release.is_none() => self.look_for_update(),
             What::Widget(Island::Wallpaper) => jobs::wallpapers(&self.link),
             What::Widget(Island::Ai) => self.after(Tick::Limits, 0),
@@ -2116,11 +2125,14 @@ impl App {
             let _ = store::save(&crate::update::memory_file(), &self.memory);
         }
         // Whoever has just updated may ask at once what is new. Otherwise there is no hurry, and maybe no network yet.
-        self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        if LOOKS {
+            self.after(Tick::Update, if news == Some(News::Updated) { 1000 } else { 40_000 });
+        }
         // By then the old copy has seen that this one is well.
         self.after(Tick::Clean, 40_000);
         let own = own.to_string();
         match news {
+            Some(News::Updated) if !LOOKS => self.say(&tr("Smooth is now {}").replace("{}", &own), ""),
             Some(News::Updated) => self.say_update(&tr("Smooth is now {}").replace("{}", &own), tr("Click to see what is new")),
             Some(News::Failed(v)) => self.say_update(&tr("Smooth {} did not start").replace("{}", &v), &tr("So this is {} again").replace("{}", &own)),
             None => {}
@@ -2135,7 +2147,7 @@ impl App {
         }
     }
     pub fn look_for_update(&mut self) {
-        if !self.st.update.busy() {
+        if LOOKS && !self.st.update.busy() {
             self.st.update.stage = Stage::Looking;
             self.dirty |= topic::UPDATE;
             crate::update::look(&self.link);
@@ -2230,10 +2242,15 @@ impl App {
         if !now.alerts.shots || !now.feeds.clipboard {
             self.drop_shot();
         }
-        if was.weather.town != now.weather.town {
-            self.st.weather = None;
+        if was.weather != now.weather {
+            self.st.weather.retain(|w| now.weather.towns().any(|t| t.same(&w.0)));
+            self.st.town = 0;
+            if now.weather.towns().any(|t| self.st.weather_in(t).is_none()) {
+                self.later(Tick::Weather, 0);
+            }
+        }
+        if !was.weather.towns().eq(now.weather.towns()) {
             self.st.towns.clear();
-            self.later(Tick::Weather, 0);
         }
         if was.feeds.calendars != now.feeds.calendars {
             self.st.events.clear();

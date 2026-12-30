@@ -9,7 +9,7 @@ use smooth_core::date::minutes;
 use smooth_core::i18n::{plural, tr};
 use smooth_core::markets::POPULAR;
 use smooth_core::news::{paper, PAPERS};
-use smooth_core::release::Version;
+use smooth_core::release::{Version, LOOKS};
 use smooth_core::usage::seats;
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
@@ -231,7 +231,7 @@ fn rows(l: &mut List, p: Page) {
             );
             if let Some(q) = l.row(tr("Tint"), tr("How strongly the glass is coloured"), 230.0) {
                 let r = rect(q.right() - 220.0, q.cy() - 15.0, 220.0, 30.0);
-                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), Slide::Tint);
+                l.ui.slider(r, (cfg.look.tint - 0.3) / 0.65, None, tr("Tint"), &smooth_core::i18n::percent((cfg.look.tint * 100.0).round()), Slide::Tint);
             }
             accent(l);
             l.field(tr("Typeface"), tr("Name of an installed font; empty for the system one"), Field::Font, "Segoe UI");
@@ -284,7 +284,7 @@ fn rows(l: &mut List, p: Page) {
                 let size = cfg.bar.icon_size;
                 let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
                 let range = Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN;
-                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), Slide::IconSize);
+                l.ui.slider(slider, (size - Bar::ICON_SIZE_MIN) / range, None, tr("App icon size"), "", Slide::IconSize);
                 let color = l.ui.c.text;
                 l.ui.right(&format!("{} px", size as u32), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
             }
@@ -441,13 +441,24 @@ fn rows(l: &mut List, p: Page) {
         }
         Page::Feeds => {
             l.section(tr("Weather"));
-            match &cfg.weather.town {
-                Some(t) => l.button(&t.name, &t.region, tr("Remove"), Act::Set(Rc::new(|c| c.weather.town = None))),
-                None => {
-                    l.field(tr("Town"), tr("Weather comes from Open-Meteo once you choose one"), Field::Town, tr("Search for a town"));
-                    for t in st.towns.iter().take(6) {
-                        l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
-                    }
+            for (i, t) in cfg.weather.towns().enumerate() {
+                let Some(mut q) = l.row(&t.name, &t.region, 72.0) else { continue };
+                let mut next = || q.cut_right(36.0).center(32.0, 32.0);
+                let gone = t.clone();
+                l.ui.icon_button(next(), g::CLOSE, tr("Remove"), Act::Set(Rc::new(move |c| c.weather.remove(&gone)))).detail = t.name.clone();
+                let (r, lead) = (next(), t.clone());
+                if i == 0 {
+                    l.ui.p.fill(r, 16.0, l.ui.c.accent.alpha(0.25));
+                }
+                let b = l.ui.icon_button(r, g::PIN, tr("Show on the bar"), Act::Set(Rc::new(move |c| c.weather.lead(&lead))));
+                (b.role, b.detail, b.tip) = (Role::Radio(i == 0), t.name.clone(), Some(tr("Show on the bar").into()));
+            }
+            let many = cfg.weather.towns().count();
+            if many < WeatherCfg::MOST {
+                let (title, sub) = if many == 0 { (tr("Town"), tr("Weather comes from Open-Meteo once you choose one")) } else { (tr("Add a town"), "") };
+                l.field(title, sub, Field::Town, tr("Search for a town"));
+                for t in st.towns.iter().filter(|t| !cfg.weather.towns().any(|x| x.same(t))).take(6) {
+                    l.button(&t.name, &t.region, tr("Choose"), Act::Town(t.clone()));
                 }
             }
             l.pick(tr("Units"), "", picks!(cfg.weather.units, weather.units; "°C" => Units::Celsius, "°F" => Units::Fahrenheit));
@@ -475,7 +486,7 @@ fn rows(l: &mut List, p: Page) {
             l.note(tr("Login codes are forgotten when Smooth closes, unless you pin one. Notifications are only read while the bell, the pill or login codes need them."));
             l.toggle(tr("Remember what I copy"), tr("Passwords from password managers are always skipped"), cfg.feeds.clipboard, |c| c.feeds.clipboard ^= true);
             l.section(tr("What goes online"));
-            l.note(tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser."));
+            l.note(if !LOOKS { tr("Only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.") } else { tr("GitHub is asked for new versions, unless you switch that off. The rest only if you switch it on: weather (Open-Meteo), calendars at the addresses you add, public contributions from GitHub. Web searches open in your browser.") });
             l.note(tr("With their islands on the bar, prices come from Yahoo Finance and vang.today, and headlines from the newspapers you choose."));
             l.button(tr("Your data"), "", tr("Open folder"), Act::Url(smooth_platform::util::data_dir().to_string_lossy().into_owned()));
         }
@@ -485,6 +496,7 @@ fn rows(l: &mut List, p: Page) {
             let title = format!("{} {}", tr("Version"), Version::own());
             let last = || u.looked.map_or(String::new(), |t| tr("looked at {}").replace("{}", &st.clock(minutes(t))));
             match (&u.stage, u.newer()) {
+                _ if !LOOKS => drop(l.row(&title, tr("This is your own build. It does not look for new versions"), 0.0)),
                 (Stage::Fetching(_) | Stage::Ready, _) => drop(l.row(&title, tr("Fetching the new version"), 0.0)),
                 (_, Some(r)) => l.button(&title, &tr("Smooth {} is here").replace("{}", &r.version.to_string()), tr("See what is new"), Act::Open(What::Update)),
                 (Stage::Looking, _) => drop(l.row(&title, tr("Looking for a new version…"), 0.0)),
@@ -492,7 +504,9 @@ fn rows(l: &mut List, p: Page) {
                 (Stage::Rest, None) if u.looked.is_some() => l.button(&title, &format!("{} · {}", tr("This is the newest version"), last()), tr("Look again"), Act::LookForUpdate),
                 (Stage::Rest, None) => l.button(&title, "", tr("Look for a new one"), Act::LookForUpdate),
             }
-            l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            if LOOKS {
+                l.toggle(tr("Look for new versions"), tr("Asks GitHub a few times a day; nothing is installed by itself"), cfg.general.updates, |c| c.general.updates ^= true);
+            }
             l.note(tr("Free software under the GPL 3.0 licence. An independent project, not connected with Microsoft."));
             l.button(tr("Quit"), tr("The Windows taskbar comes back at once"), tr("Quit"), Act::Quit);
         }
