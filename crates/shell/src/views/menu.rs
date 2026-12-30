@@ -37,30 +37,35 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             let t = st.tasks.iter().find(|t| t.id == *id);
             let windows = st.windows_on(id, monitor).len();
             let open = windows > 0;
+            let app = smooth_core::tasks::app_of(id).to_string();
             let game = id.starts_with("steam:");
             let mut v = vec![];
             if open && !game {
                 v.push(i(g::ADD, tr("New window"), Act::NewWindow(id.clone())));
             } else if !open {
-                v.push(i(g::WINDOW, tr("Open"), Act::Launch(id.clone())));
+                v.push(i(g::WINDOW, tr("Open"), Act::Launch(app.clone())));
             }
             if !game {
-                v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(id.clone())));
+                v.push(i(g::SHIELD, tr("Run as administrator"), Act::Admin(app.clone())));
             }
-            v.extend(search::place(st, id).map(|(glyph, label, act)| i(glyph, label, act)));
+            v.extend(search::place(st, &app).map(|(glyph, label, act)| i(glyph, label, act)));
             if windows > 1 {
                 // The way to them without a mouse to hover with.
                 v.push(i(g::APPS, tr("All windows"), Act::Windows(id.clone())));
             }
             v.push(None);
-            v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
-            v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
-            v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
+            v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(app.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(app.clone())) });
+            v.push(if st.cfg.bar.icons.contains_key(&app) {
+                i(g::RESTART, tr("Original icon"), Act::ResetIcon(app.clone()))
+            } else {
+                i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(app.clone()))
+            });
+            v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(app.clone())));
             if open {
                 v.push(None);
                 v.push(i(g::CLOSE, if windows > 1 { tr("Close all windows") } else { tr("Close") }, Act::CloseApp(id.clone())));
                 // Explorer is also the desktop.
-                if !id.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
+                if !app.eq_ignore_ascii_case(smooth_core::tasks::EXPLORER) {
                     v.push(bad(g::STOP, tr("End task"), Act::EndTask(id.clone())));
                 }
             }
@@ -94,6 +99,7 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.extend([
                 i(g::SETTINGS, tr("Settings"), Act::Open(What::Settings(Page::General))),
                 i(g::APPS, tr("What is on the bar"), Act::Open(What::Settings(Page::Bar))),
+                i(g::EDIT, tr("Edit layout"), Act::Open(What::Layout)),
                 None,
                 i(g::SPEED, tr("Task Manager"), Act::Url("taskmgr.exe".into())),
                 i(g::RESTART, tr("Restart Explorer"), Act::RestartExplorer),

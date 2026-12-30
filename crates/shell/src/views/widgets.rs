@@ -2,8 +2,9 @@
 use super::bar::*;
 use crate::state::*;
 use crate::ui::*;
-use smooth_core::config::{Count, Island, Seat};
+use smooth_core::config::{Count, Island, Seat, WeatherCfg};
 use smooth_core::date::{Date, DAY};
+use smooth_core::feeds::Town;
 use smooth_core::i18n::{capital, plural, span, tr, weekday, weekday_short};
 use smooth_core::usage::{seats, Plan, Window};
 use smooth_core::{rect, Rect};
@@ -13,13 +14,16 @@ use smooth_platform::wins::Win;
 const PAD: f32 = 18.0;
 const TOP: usize = 6;
 const TRANSPORT: f32 = 44.0;
+const CARD: f32 = 72.0;
+const PROCESS: f32 = 34.0;
+const TOWN: f32 = 44.0;
 /// One window among those of an app.
 pub const PREVIEW: (f32, f32) = (230.0, 170.0);
 
 pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
     let max = ctx.h - 90.0;
     match w {
-        What::Weather => (400.0, 376.0),
+        What::Weather => (400.0, 384.0 + town_cells(st).div_ceil(2) as f32 * TOWN),
         What::Windows(id) => {
             let n = st.windows_on(id, ctx.monitor).len().max(1);
             let cols = n.min(4) as f32;
@@ -27,11 +31,14 @@ pub fn size(st: &State, ctx: Ctx, w: &What) -> (f32, f32) {
             (cols * 236.0 + 20.0, (n.div_ceil(4) as f32 * 176.0 + 20.0 + keys).min(max))
         }
         What::Widget(i) => match i {
+            Island::System => (380.0, computer_plan(st, max).2),
             Island::Memory | Island::Cpu => (340.0, PAD * 2.0 + 30.0 + 92.0 + 34.0 + TOP as f32 * 38.0),
             Island::Network => (340.0, PAD * 2.0 + 30.0 + 150.0 + 66.0),
             Island::Disk => (330.0, PAD * 2.0 + 34.0 + st.stats.disks.len().max(1) as f32 * 72.0 + 40.0),
             Island::Ai => (404.0, (PAD * 2.0 + 34.0 + if plans(st).next().is_none() { 210.0 } else { plans_height(st) - 10.0 }).min(max).min(620.0)),
             Island::Github => (400.0, 260.0),
+            Island::Markets => (420.0, super::world::markets_height(st).min(max)),
+            Island::News => (440.0, 640.0f32.min(max)),
             Island::ScreenTime => (350.0, PAD * 2.0 + 40.0 + 60.0 + 118.0 + 8.0 + 6.0 * 38.0),
             Island::Wallpaper => (440.0, 460.0f32.min(max)),
             Island::Apps => {
@@ -68,9 +75,10 @@ pub fn draw(ui: &mut Ui, w: &What) {
         _ => return,
     };
     match i {
+        Island::System => computer(ui, a),
         Island::Memory => {
             let s = &st.stats;
-            let v = if s.mem_total > 0 { s.mem_used as f32 / s.mem_total as f32 } else { 0.0 };
+            let v = memory(st);
             title(ui, &mut a, tr("Memory"), &format!("{} / {}", bytes(s.mem_used), bytes(s.mem_total)));
             big(ui, &mut a, v, tr("in use"));
             top(ui, a, true);
@@ -114,24 +122,15 @@ pub fn draw(ui: &mut Ui, w: &What) {
             title(ui, &mut a, tr("Disks"), "");
             a.cut_top(4.0);
             for d in &st.stats.disks {
-                let r = a.cut_top(72.0).inset(0.0, 4.0);
-                ui.card(r);
-                let mut q = r.inset(14.0, 11.0);
-                let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
-                let mut t = q.cut_top(20.0);
-                ui.right(&format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free))), t.cut_right(180.0), 12.0, 400, c.dim);
-                ui.text(&name, t, 13.0, 600, c.text);
-                let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
-                let v = 1.0 - d.free as f32 / d.total.max(1) as f32;
-                ui.p.fill(b, 3.5, c.track);
-                ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
-                ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+                disk(ui, a.cut_top(CARD), d);
             }
             a.cut_top(6.0);
             ui.button(a.cut_top(34.0), None, tr("Free up space"), Kind::Normal, Act::Url("ms-settings:storagesense".into()));
         }
         Island::Ai => limits(ui, a),
         Island::Github => github(ui, a),
+        Island::Markets => super::world::markets(ui, a),
+        Island::News => super::world::news(ui, a),
         Island::ScreenTime => screen(ui, a),
         Island::Wallpaper => {
             title(ui, &mut a, tr("Wallpaper"), "");
@@ -149,7 +148,11 @@ pub fn draw(ui: &mut Ui, w: &What) {
                 let name = st.app_name(&t.id);
                 let s = ui.spot(r, &name, 14.0, Act::App(t.id.clone()));
                 s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
-                ui.picture(&IconRef::App(t.id.clone()), rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0));
+                let at = rect(r.cx() - 18.0, r.y + 12.0, 36.0, 36.0);
+                match st.button_icon(t) {
+                    Some(b) => ui.p.image_fit(&b, at, 1.0),
+                    None => letter(ui.p, &c, &name, at),
+                }
                 ui.center(&name, rect(r.x + 4.0, r.bottom() - 26.0, r.w - 8.0, 18.0), 11.5, 400, c.text);
                 if !t.windows.is_empty() {
                     let col = if st.alert(t) { c.warn } else { c.accent };
@@ -158,6 +161,73 @@ pub fn draw(ui: &mut Ui, w: &What) {
             }
         }
         _ => {}
+    }
+}
+
+/// A name, what there is to say about it, and how full it is.
+fn meter(ui: &mut Ui, r: Rect, name: &str, right: &str, v: f32) -> Rect {
+    let (c, r) = (ui.c, r.inset(0.0, 4.0));
+    ui.card(r);
+    let mut q = r.inset(14.0, 11.0);
+    let mut t = q.cut_top(20.0);
+    ui.right(right, t.cut_right(180.0), 12.0, 400, c.dim);
+    ui.text(name, t, 13.0, 600, c.text);
+    let b = rect(q.x, q.bottom() - 10.0, q.w, 7.0);
+    ui.p.fill(b, 3.5, c.track);
+    ui.p.fill(rect(b.x, b.y, (b.w * v).max(7.0), b.h), 3.5, load_color(&c, v));
+    r
+}
+fn disk(ui: &mut Ui, r: Rect, d: &smooth_platform::stats::Disk) {
+    let name = if d.label.is_empty() { format!("{} {}:", tr("Disk"), d.letter) } else { format!("{} ({}:)", d.label, d.letter) };
+    let right = format!("{} · {}", tr("{} active").replace("{}", &percent(d.busy)), tr("{} free").replace("{}", &bytes(d.free)));
+    let r = meter(ui, r, &name, &right, filled(d));
+    ui.spot(r, &name, 16.0, Act::Url(format!("{}:\\", d.letter)));
+}
+
+/// How many disks and processes fit into the panel of the whole computer, and its height.
+fn computer_plan(st: &State, max: f32) -> (usize, usize, f32) {
+    const HEAD: f32 = 34.0;
+    // The title, the processor and the memory.
+    let base = PAD * 2.0 + 34.0 + CARD * 2.0;
+    let disks = (((max - base) / CARD).max(0.0) as usize).min(st.stats.disks.len());
+    let h = base + disks as f32 * CARD;
+    let rows = (((max - h - HEAD) / PROCESS).max(0.0) as usize).min(TOP);
+    (disks, rows, if rows > 0 { h + HEAD + rows as f32 * PROCESS } else { h })
+}
+fn computer(ui: &mut Ui, mut a: Rect) {
+    let (st, c) = (ui.st, ui.c);
+    let (disks, rows, _) = computer_plan(st, a.h + PAD * 2.0);
+    title(ui, &mut a, tr("Computer"), "");
+    a.cut_top(4.0);
+    let r = a.cut_top(CARD).inset(0.0, 4.0);
+    ui.card(r);
+    let mut q = r.inset(14.0, 9.0);
+    let mut t = q.cut_left(120.0);
+    ui.text(tr("Processor"), t.cut_top(18.0), 13.0, 600, c.text);
+    ui.text(&percent(st.stats.cpu), t, 21.0, 600, c.text);
+    let mut h: Vec<f32> = st.cpu.iter().copied().collect();
+    while h.len() < 60 {
+        h.insert(0, 0.0);
+    }
+    ui.p.chart(q, &h, 2.0, load_color(&c, st.stats.cpu), true);
+    let v = memory(st);
+    let used = format!("{} · {} / {}", percent(v), bytes(st.stats.mem_used), bytes(st.stats.mem_total));
+    meter(ui, a.cut_top(CARD), tr("Memory"), &used, v);
+    for d in &st.stats.disks[..disks] {
+        disk(ui, a.cut_top(CARD), d);
+    }
+    if rows == 0 {
+        return;
+    }
+    a.cut_top(6.0);
+    ui.text(tr("Works the hardest"), a.cut_top(28.0), 12.5, 600, c.dim);
+    for p in st.top.iter().take(rows) {
+        let mut r = a.cut_top(PROCESS);
+        ui.picture(&IconRef::App(p.exe.clone()), r.cut_left(24.0).center(22.0, 22.0));
+        r.cut_left(10.0);
+        ui.right(&bytes(p.memory), r.cut_right(74.0), 12.5, 400, c.dim);
+        ui.right(&share(p.cpu), r.cut_right(58.0), 12.5, 600, c.text);
+        ui.text(&st.app_name(&p.exe), r, 13.0, 400, c.text);
     }
 }
 
@@ -193,10 +263,47 @@ fn top(ui: &mut Ui, mut a: Rect, memory: bool) {
     }
 }
 
+/// Every town, and a place to add one.
+fn town_cells(st: &State) -> usize {
+    (st.cfg.weather.towns().count() + 1).min(WeatherCfg::MOST)
+}
+fn towns(ui: &mut Ui, mut a: Rect, shown: &Town) {
+    let (st, c) = (ui.st, ui.c);
+    let cells: Vec<Rect> = (0..town_cells(st).div_ceil(2)).flat_map(|_| a.cut_top(TOWN).columns(2, 6.0)).map(|r| r.inset(0.0, 3.0)).collect();
+    let mut free = cells.into_iter();
+    for ((i, t), r) in st.cfg.weather.towns().enumerate().zip(&mut free) {
+        let on = t.same(shown);
+        ui.p.fill(r, 12.0, if on { c.raised } else { c.card });
+        let mut q = r.inset(10.0, 0.0);
+        let Some(w) = st.weather_in(t) else {
+            ui.text(&t.name, q, 12.5, 400, c.faint);
+            continue;
+        };
+        ui.p.text(sky_glyph(w.sky, w.day), q.cut_left(26.0), Ui::style(15.0, 400, c.text, smooth_compose::Align::Left));
+        ui.right(&degrees(st, w.temp), q.cut_right(38.0), 13.0, 600, c.text);
+        ui.text(&t.name, q, 12.5, if on { 600 } else { 400 }, c.text);
+        let s = ui.spot(r, &t.name, 12.0, Act::ShowTown(i));
+        s.role = Role::Radio(on);
+        s.detail = format!("{}, {}", degrees(st, w.temp), sky_name(w.sky));
+        s.tip = Some(t.region.clone()).filter(|x| !x.is_empty());
+    }
+    if st.cfg.weather.towns().count() < WeatherCfg::MOST {
+        if let Some(r) = free.next() {
+            let mut q = r.inset(10.0, 0.0);
+            ui.p.icon(g::ADD, q.cut_left(26.0).center(14.0, 14.0), 12.0, c.dim);
+            ui.text(tr("Add a town"), q, 12.5, 400, c.dim);
+            ui.spot(r, tr("Add a town"), 12.0, Act::Open(What::Settings(Page::Feeds)));
+        }
+    }
+}
+
 fn weather(ui: &mut Ui, mut a: Rect) {
     let (st, c) = (ui.st, ui.c);
-    let Some(w) = &st.weather else { return };
-    let town = st.cfg.weather.town.as_ref().map_or("", |t| t.name.as_str());
+    let all: Vec<_> = st.cfg.weather.towns().filter_map(|t| Some((t, st.weather_in(t)?))).collect();
+    let chosen = st.cfg.weather.towns().nth(st.town);
+    let Some((town, w)) = all.iter().find(|x| Some(x.0) == chosen).or(all.first()).copied() else { return };
+    towns(ui, a.cut_bottom(town_cells(st).div_ceil(2) as f32 * TOWN), town);
+    let town = town.name.as_str();
     let mut h = a.cut_top(64.0);
     ui.p.text(sky_glyph(w.sky, w.day), h.cut_left(60.0), Ui::style(42.0, 400, c.text, smooth_compose::Align::Left));
     h.cut_left(8.0);
@@ -304,7 +411,7 @@ fn plan(ui: &mut Ui, r: Rect, p: &Plan) {
     let mut h = q.cut_top(HEAD).inset(0.0, 1.0);
     h.h = 22.0;
     // The program of that service lends its icon, if it is here.
-    let app = st.apps.iter().find(|a| a.name.eq_ignore_ascii_case(&p.maker)).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
+    let app = st.app_of_maker(&p.maker).or_else(|| st.apps.iter().find(|a| a.name.starts_with(&p.maker)));
     let icon = h.cut_left(22.0);
     match app {
         Some(a) => ui.picture(&IconRef::App(a.id.clone()), icon),
@@ -456,7 +563,7 @@ fn preview_player<'a>(st: &'a State, id: &str) -> Option<&'a Player> {
     if !st.cfg.home.media || st.players.is_empty() {
         return None;
     }
-    let windows = st.wins.iter().filter_map(|w| Some((st.owner.get(&w.hwnd)?.as_str(), w.aumid.as_str(), w.exe.as_str())));
+    let windows = st.wins.iter().filter_map(|w| Some((st.button(w.hwnd)?, w.aumid.as_str(), w.exe.as_str())));
     let mut matches = st.players.iter().filter(|p| smooth_core::tasks::media_owner(&p.app, windows.clone()) == Some(id));
     let p = matches.next()?;
     (matches.next().is_none() && (p.can_prev || p.can_play_pause || p.can_next)).then_some(p)
@@ -518,6 +625,11 @@ fn preview(ui: &mut Ui, w: &Win, r: Rect, closes: bool, player: Option<&Player>)
 pub fn body(ui: &mut Ui, w: &What) {
     let st = ui.st;
     let mut a = ui.p.area();
+    match w {
+        What::Widget(Island::Markets) => return super::world::markets_body(ui),
+        What::Widget(Island::News) => return super::world::news_body(ui),
+        _ => {}
+    }
     if *w == What::Widget(Island::Ai) {
         let all: Vec<_> = plans(st).cloned().collect();
         for p in &all {
@@ -549,11 +661,26 @@ mod tests {
     fn example() -> State {
         let mut st = State::new(Default::default(), smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         st.owner.insert(1, "Player".into());
-        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1 });
+        st.wins.push(Win { hwnd: 1, title: "Other.exe".into(), aumid: "Player.Id".into(), exe: r"C:\Apps\Player.exe".into(), pid: 1, minimized: false, monitor: 1, icon: String::new() });
         for (key, app) in [(1, "Other.exe"), (2, "player.EXE")] {
             st.players.push(Player { key, app: app.into(), playing: key == 1, can_play_pause: true, can_prev: false, can_next: false });
         }
         st
+    }
+
+    #[test]
+    fn the_panel_of_the_computer_fits_on_every_screen() {
+        let mut st = example();
+        for n in 0..12 {
+            for h in (420..1200).step_by(7) {
+                let ctx = Ctx { w: 1366.0, h: h as f32, monitor: 1, apps: 1 };
+                let (w, max) = (What::Widget(Island::System), ctx.h - 90.0);
+                let plan = computer_plan(&st, max);
+                assert!(size(&st, ctx, &w).1 <= max, "{n} disks on {h}");
+                assert_eq!(computer_plan(&st, plan.2), plan, "drawn as it was measured");
+            }
+            st.stats.disks.push(smooth_platform::stats::Disk { letter: (b'C' + n) as char, ..Default::default() });
+        }
     }
 
     #[test]

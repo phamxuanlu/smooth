@@ -5,6 +5,8 @@ use smooth_core::date::{self, Date};
 use smooth_core::feeds::{self, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::{self, Event};
+use smooth_core::markets::{self, Found as Symbol, Quote};
+use smooth_core::news::{self, Story};
 use smooth_core::removal::Remove;
 use smooth_core::stash::{is_shot, Picture, StashKind};
 use smooth_core::usage::{self, Plan};
@@ -51,10 +53,16 @@ pub enum Msg {
     Name(String, String),
     Recent(Vec<(String, String)>),
     Files(String, Vec<os::files::Hit>),
-    Weather(Option<Weather>),
+    /// The towns asked about, and what came of each. Nothing if there was no answer.
+    Weather(Vec<Town>, Vec<Option<Weather>>),
     Towns(Vec<Town>),
     Events(Vec<Event>),
     Github(Vec<(Date, u8, u32)>),
+    Quotes(Vec<Quote>),
+    /// What was searched for, and what there is.
+    Symbols(String, Vec<Symbol>),
+    /// The feeds that could be read.
+    News(Vec<(String, Vec<Story>)>),
     Limits(Vec<Plan>, Found),
     Release(crate::update::Answer),
     /// How much of the new version is here, 0–1.
@@ -316,13 +324,19 @@ pub fn files(link: &Link, query: String) {
     });
 }
 
-pub fn weather(link: &Link, t: &Town) {
+/// All towns in one question.
+pub fn weather(link: &Link, towns: Vec<Town>) {
+    let all = |f: fn(&Town) -> f64| towns.iter().map(|t| format!("{:.3}", f(t))).collect::<Vec<_>>().join(",");
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={:.3}&longitude={:.3}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
-        t.lat, t.lon
+        "https://api.open-meteo.com/v1/forecast?latitude={}&longitude={}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code,is_day&hourly=temperature_2m,weather_code,precipitation_probability&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=7",
+        all(|t| t.lat),
+        all(|t| t.lon)
     );
     let link = link.clone();
-    thread("weather", move || link.send(Msg::Weather(os::web::get(&url).ok().and_then(|j| feeds::weather(&j)))));
+    thread("weather", move || {
+        let found = os::web::get(&url).map(|j| feeds::weather(&j)).unwrap_or_default();
+        link.send(Msg::Weather(towns, found));
+    });
 }
 pub fn towns(link: &Link, name: &str) {
     // It knows `zh`, but not `zh-tw`.
@@ -367,6 +381,44 @@ pub fn github(link: &Link, user: &str) {
         if let Ok(t) = os::web::get(&url) {
             link.send(Msg::Github(feeds::contributions(&t)));
         }
+    });
+}
+
+/// Prices. Nothing is asked of a service that has none of them.
+pub fn markets(link: &Link, symbols: Vec<String>) {
+    let link = link.clone();
+    thread("markets", move || {
+        let (local, world): (Vec<&String>, Vec<&String>) = symbols.iter().partition(|s| s.starts_with("vn:"));
+        let mut all: Vec<Quote> = world.chunks(markets::AT_ONCE).flat_map(spark).collect();
+        if !local.is_empty() {
+            all.extend(markets::gold(&os::web::get("https://www.vang.today/api/prices").unwrap_or_default()));
+        }
+        link.send(Msg::Quotes(all));
+    });
+}
+fn spark<S: AsRef<str>>(symbols: &[S]) -> Vec<Quote> {
+    let list = symbols.iter().map(|s| smooth_core::search::encode(s.as_ref())).collect::<Vec<_>>().join(",");
+    markets::quotes(&os::web::get(&format!("https://query1.finance.yahoo.com/v7/finance/spark?symbols={list}&range=5d&interval=60m")).unwrap_or_default())
+}
+pub fn symbols(link: &Link, query: String) {
+    let link = link.clone();
+    thread("symbols", move || {
+        let url = format!("https://query1.finance.yahoo.com/v1/finance/search?quotesCount=10&newsCount=0&q={}", smooth_core::search::encode(&query));
+        let v = markets::found(&os::web::get(&url).unwrap_or_default());
+        link.send(Msg::Symbols(query, v));
+    });
+}
+/// All papers at once: a slow one should not hold up the others for long.
+pub fn news(link: &Link, feeds: Vec<String>) {
+    let link = link.clone();
+    thread("news", move || {
+        let read = |url: String| {
+            let bytes = os::web::fetch(&url, 2 << 20, |_| {}).ok()?;
+            let v = news::stories(&String::from_utf8_lossy(&bytes), &url);
+            (!v.is_empty()).then_some((url, v))
+        };
+        let all: Vec<_> = feeds.into_iter().map(|f| std::thread::spawn(move || read(f))).collect();
+        link.send(Msg::News(all.into_iter().filter_map(|t| t.join().ok().flatten()).collect()));
     });
 }
 

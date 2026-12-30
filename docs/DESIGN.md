@@ -189,6 +189,47 @@ reaches it), whether the pointer called it back, whether something of it is open
 - To notice windows that come close, Smooth listens to the end of every move, and to changes of place only from the thread of the window in
   front: listened to globally, they are reported for everything that moves, the pointer included. A look every two seconds catches the rest.
 
+## Arranging the islands
+
+Islands are a row in the middle until the user puts one somewhere (`What::Layout`, or *Edit layout* in the menu of the bar). From then on
+each has a place of its own in `bar.places`, counted from the edge of the screen it is near, or from the middle, so it means the same on
+screens of any width. `core/layout.rs` moves apart what would overlap (`scatter`). An island that is still being dragged is in `State::trial`,
+and in the settings only when it is let go. `bar.widths` can make an island wider than its content; only the apps can be made narrower, and show
+the rest behind a button.
+What is kept is the layout with the pill at rest (`layout::resting`). A song or a notification makes the pill wider and pushes others aside, and
+that must not become their place. For the same reason a song that is paused leaves the pill after a few seconds (`State::song_until`).
+
+A button of the apps stands for an app, a profile or a window (`bar.icon_per`). `Task::id` is that button, `Task::app` the app it belongs to:
+pins, icons and names go by the app. The order of the buttons of one app lasts as long as their windows.
+With more than one button for an app, each shows the icon its window declares for being started again (`RelaunchIconResource`). Browsers
+put the picture of the profile on it, so nothing has to be looked up in their folders.
+
+## Prices and headlines
+
+Two islands, off until they are switched on (*Settings → Finance and news*). Nothing is fetched for one that is not on the bar.
+
+- Prices (`core/markets.rs`) come from Yahoo Finance's `spark` address, up to 15 symbols in a request, every five minutes. It needs no key but is not
+  documented, so it may change. Symbols that start with `vn:` are gold as sold in Vietnam, from vang.today. A price that did not come stays as it was.
+- Headlines (`core/news.rs`) come from RSS, RDF and Atom feeds, all at once every ten minutes. A feed is somebody else's text: only `http(s)` links are
+  taken from it, and no more than 2 MB. The panel has everything, newest first; the island goes through the first three stories of each paper, one every
+  15 seconds, and is always as wide, so the bar does not move with them.
+
+## Notifications and the calendar
+
+The bell in the status island (`home.notifications`) shows how many notifications Windows holds and opens `What::Notes`, a panel of its own along
+the right side, from the bar to the other edge of the screen. It always floats, whatever `bar.floating_panels` says.
+
+The clock opens `What::Day`, the calendar alone, so it is there whatever Home is set to show (`home::parts`). Home can show the same calendar.
+It opens with the whole month. Where that does not fit, `home::plan` shortens the list above it, then the plans of the day, and
+at last falls back to one week. `core/lunar.rs` works out the Vietnamese lunar days (`home.lunar`) from new moons and the sun in UTC+7; the
+Chinese calendar uses UTC+8 and is a day or a month apart in some years.
+
+## What plays
+
+`platform/media.rs` reads the sessions Windows knows. A YouTube page names the video under the pointer as what plays while only its preview runs,
+and leaves that name. The length stays that of the real video, so for browsers `core/playing.rs` takes a new title only together with a new length.
+Without a length (live streams, radio) every title is taken.
+
 ## Moving windows
 
 A preview dragged out of the bar becomes a card of its own (`Overlay::haul`). It follows the pointer without a spring, on every
@@ -214,6 +255,7 @@ Plan limits are read, never asked for. `core/usage.rs` turns each source into th
 `~/.t3/caches` (only the limits; the rest of those files is left alone), the sessions Codex writes down, what Claude Code hands to its status
 line, the history the Claude app keeps of its percentages (without when they start over; that is taken from another reading if one knows), and files or addresses in a format of our own. The same account from two sources is one account, with the newer numbers. An
 account T3 Code has not refreshed for a day longer than the others is a leftover and is not shown. Numbers, bars and rings say what is left, unless the settings ask for what is used.
+Numbers nobody has refreshed for five hours are faint on the bar (`Plan::old`).
 
 The agents of T3 Code come from its database, `userdata/statev2.sqlite`. It is opened read-only and only for the length of one query (3 ms on a
 database of 1.2 GB), because T3 Code replaces the file when it tidies up, and only after its write-ahead log has changed. The query asks for
@@ -240,6 +282,9 @@ names what the entry says: “Git”, not the “Git Bash” that was clicked. A
 process means nothing. An app counts as gone when its entry is, and only then do its pins go.
 
 ## Updating
+
+**This build does not do it**: `release::LOOKS` is off. What is published in the original repository would replace the program and take its
+additions away, so GitHub is never asked and nothing offers a new version. With `LOOKS` on, everything below holds.
 
 `shell/update.rs` does it, `core/release.rs` reads what GitHub says. Smooth looks for a new version 40 seconds after it starts and every six hours, and tells about each
 version once. It never installs anything by itself.
@@ -282,8 +327,8 @@ Every file is written next to the old one and then swapped in, so a power cut le
 ## Trying things
 
 - `smooth --try` starts beside the taskbar and takes no keys.
-- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `home`,
-  `month`, `notes`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
+- `smooth --render <view> out.png [light] [pl|ru] [scale=1.5] [wall=picture.jpg]` paints one view with made-up data and no window: `bar`, `bar-free`, `layout`, `home`,
+  `month`, `notes`, `notes-empty`, `start`, `search`, `clips`, `clips-pictures`, `shot`, `quick`, `wifi`, `sound`, `weather`, `switcher`, `settings-look`, `widget-ai`, `pill-timer`, `update`, `updating`…
 - `smooth --render layers <folder> <view>…` takes views apart: the content without the glass, icons on their own, and `layers.json` with where it all goes.
   Views can have a value there, such as `pill-volume:0.4` or `search:timer 10`. Pictures and the film are put together from these.
 - `SMOOTH_HOME` is the data folder. Two copies with different folders can run at once.

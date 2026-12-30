@@ -12,6 +12,8 @@ use smooth_core::edit::TextBox;
 use smooth_core::feeds::{Sky, Town, Weather};
 use smooth_core::i18n::tr;
 use smooth_core::ics::Event;
+use smooth_core::markets::{Quote, Watch, GOLD_VN};
+use smooth_core::news::{Story, PAPERS};
 use smooth_core::release::{Note, Release, Version};
 use smooth_core::removal::{Entry, Remove};
 use smooth_core::stash::{Picture, Sort, StashKind};
@@ -89,14 +91,22 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     Some(vec![match name {
         "bar" => return Some(vec![]),
         "home" => What::Home,
+        "day" => What::Day,
         "month" => {
             st.month = true;
             st.tab = Tab::Todo;
             What::Home
         }
         "notes" => {
-            st.tab = Tab::Notes;
-            What::Home
+            for i in 3..14 {
+                let n = st.notes[i as usize % 2].clone();
+                st.notes.push(os::notify::Note { id: i, at: n.at - i as i64 * 4000, ..n });
+            }
+            What::Notes
+        }
+        "notes-empty" => {
+            st.notes.clear();
+            What::Notes
         }
         "start" => What::Start,
         "search" => {
@@ -152,8 +162,47 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
             let id = "MSEdge";
             st.players.push(os::media::Player { key: 1, app: id.into(), playing: name == "media-preview", can_play_pause: true, can_prev: true, can_next: true });
             st.owner.insert(401, id.into());
-            st.wins.push(os::wins::Win { hwnd: 401, title: "Northern Lights – The Quiet Hours".into(), aumid: id.into(), exe: String::new(), pid: 1, minimized: true, monitor: 1 });
+            st.wins.push(os::wins::Win {
+                hwnd: 401,
+                title: "Northern Lights – The Quiet Hours".into(),
+                aumid: id.into(),
+                exe: String::new(),
+                pid: 1,
+                minimized: true,
+                monitor: 1,
+                icon: String::new(),
+            });
             What::Windows(id.into())
+        }
+        "layout" => {
+            st.editing = true;
+            What::Layout
+        }
+        // Spread over the bar, one of them wider than it has to be, and an icon for each window.
+        "bar-free" => {
+            use smooth_core::layout::{Anchor, Place};
+            st.editing = true;
+            for (i, from, off) in [
+                (Island::Status, Anchor::Right, 0.0),
+                (Island::Cpu, Anchor::Left, 0.0),
+                (Island::System, Anchor::Left, 260.0),
+                (Island::Apps, Anchor::Middle, -220.0),
+                (Island::Pill, Anchor::Middle, 300.0),
+            ] {
+                st.cfg.bar.places.insert(i, Place { from, off });
+            }
+            st.cfg.bar.widths.insert(Island::Cpu, 240.0);
+            st.cfg.bar.order = vec![Island::Cpu, Island::System, Island::Apps, Island::Pill, Island::Status];
+            let split =
+                |t: &Task| t.windows.iter().map(|w| Task { id: smooth_core::tasks::button(&t.id, "", *w, smooth_core::config::IconPer::Window), windows: vec![*w], pinned: t.pinned }).collect();
+            st.tasks = st.tasks.iter().flat_map(|t| if t.windows.is_empty() { vec![t.clone()] } else { split(t) }).collect();
+            return Some(vec![]);
+        }
+        "bar-world" => {
+            st.cfg.ai.detail = smooth_core::config::Detail::Icons;
+            st.accounts[0].seen -= 86400;
+            st.cfg.bar.order = vec![Island::Markets, Island::Pill, Island::News, Island::Ai, Island::Status];
+            return Some(vec![]);
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
@@ -491,6 +540,8 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     cfg.general.name = "Ada".into();
     cfg.bar.order = vec![Island::Wallpaper, Island::Github, Island::Cpu, Island::Memory, Island::Status, Island::Pill, Island::Apps, Island::Ai, Island::Disk, Island::ShowDesktop];
     cfg.weather.town = Some(Town { name: "Kraków".into(), region: "Małopolskie, Polska".into(), lat: 50.0, lon: 20.0 });
+    let town = |name: &str, region: &str, lat, lon| Town { name: name.into(), region: region.into(), lat, lon };
+    cfg.weather.more = vec![town("Thành phố Hồ Chí Minh", "Việt Nam", 10.8, 106.6), town("Tromsø", "Troms, Norge", 69.6, 18.9), town("Porto", "Portugal", 41.1, -8.6)];
     cfg.feeds.github = "ada".into();
     cfg.bar.hidden_apps = vec!["Hidden".into()];
     let mut st = State::new(cfg, os::util::SystemLook { dark, transparency: true, animations: true, h24: true, language: "en", accent: None });
@@ -551,7 +602,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
                 62 => "Recipes",
                 _ => "Ideas for the garden",
             };
-            st.wins.push(os::wins::Win { hwnd: *w, title: title.into(), aumid: t.id.clone(), exe: String::new(), pid: 1, minimized: w % 4 == 3, monitor: 1 });
+            st.wins.push(os::wins::Win { hwnd: *w, title: title.into(), aumid: t.id.clone(), exe: String::new(), pid: 1, minimized: w % 4 == 3, monitor: 1, icon: String::new() });
         }
     }
     st.active = 21;
@@ -649,7 +700,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     let ev = |t: &str, place: &str, d: i64, m: i64, len: i64| Event { title: t.into(), place: place.into(), start: day.add(d).at(m), end: day.add(d).at(m + len), all_day: false };
     st.events = vec![ev("Design review", "Small room", 0, 990, 45), ev("Dinner with Ola", "", 0, 1140, 90), ev("Dentist", "", 2, 600, 30), ev("Release day", "", 4, 540, 60)];
     st.own = vec![OwnEvent { title: "Call the bank".into(), start: day.at(17 * 60 + 30) }];
-    st.weather = Some(Weather {
+    let sky = Weather {
         temp: 17.0,
         feels: 15.4,
         wind: 14.0,
@@ -658,7 +709,9 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         day: true,
         hours: (0..24).map(|i| (((16 + i) % 24) as u8, 17.0 - i as f32 * 0.4, if i % 5 == 3 { Sky::Rain } else { Sky::Partly }, i as f32 * 7.0 % 60.0)).collect(),
         days: (0..7).map(|i| (day.add(i), 6.0 + i as f32, 15.0 + (i % 3) as f32 * 2.0, [Sky::Partly, Sky::Rain, Sky::Clear][i as usize % 3])).collect(),
-    });
+    };
+    let skies = [(17.0, Sky::Partly), (27.0, Sky::Clear), (-3.0, Sky::Snow), (9.0, Sky::Rain)];
+    st.weather = st.cfg.weather.towns().zip(skies).map(|(t, (temp, s))| (t.clone(), Weather { temp, sky: s, ..sky.clone() })).collect();
     let win = |label: &str, used, left, length| Window { label: label.into(), used, resets_at: utc + left, length };
     let plan = |id: &str, name: &str, maker: &str, windows, ago| Plan { id: id.into(), name: name.into(), maker: maker.into(), windows, seen: utc - ago, spare: 0 };
     st.accounts = vec![
@@ -675,5 +728,36 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     st.recent = vec![("notepad.exe".into(), r"C:\Windows\notepad.exe".into()), ("win.ini".into(), r"C:\Windows\win.ini".into())];
     st.wallpapers = os::wallpaper::choices(12);
     st.towns = vec![];
+    let quote = |s: &str, price, change, currency: &str, buy: Option<f64>| Quote {
+        symbol: s.into(),
+        price,
+        buy,
+        change: Some(change),
+        currency: currency.into(),
+        trail: if buy.is_some() { vec![] } else { (0..40).map(|i| 0.5 + 0.3 * (i as f32 * 0.3 + price as f32).sin() + i as f32 * 0.005 * change.signum()).collect() },
+    };
+    let mut watch: Vec<_> = [GOLD_VN, "GC=F", "BZ=F", "^VNINDEX.VN", "USDVND=X", "BTC-USD"].map(|s| Watch { symbol: s.into(), ..Default::default() }).into();
+    watch.push(Watch { symbol: "FPT.VN".into(), name: "FPT Corporation".into(), bar: false });
+    watch.iter_mut().take(2).for_each(|w| w.bar = true);
+    st.cfg.markets.watch = watch;
+    st.quotes = vec![
+        quote(GOLD_VN, 135.5e6, 0.37, "VND", Some(131.5e6)),
+        quote("GC=F", 3651.5, 0.13, "USD", None),
+        quote("BZ=F", 87.94, -0.32, "USD", None),
+        quote("^VNINDEX.VN", 1573.14, 0.13, "VND", None),
+        quote("USDVND=X", 25990.0, 0.0, "VND", None),
+        quote("BTC-USD", 49801.51, -1.8, "USD", None),
+        quote("FPT.VN", 47100.0, 3.52, "VND", None),
+    ];
+    st.quoted = utc - 120;
+    let story = |i: usize, title: &str| Story { title: title.into(), link: format!("https://example.com/{i}"), at: utc - 700 * i as i64, feed: PAPERS[[5, 6, 7][i % 3]].1.into(), turn: i / 3 };
+    let titles = [
+        "The longest night of the year brings the first snow to the harbour towns in the north",
+        "Orchestra finds a lost score in its own attic",
+        "Trains run every ten minutes from spring",
+        "Bakers win a prize",
+    ];
+    st.stories = (0..9).map(|i| story(i, titles[i % 4])).collect();
+    st.cfg.news.papers = PAPERS[5..8].iter().map(|p| p.1.into()).collect();
     st
 }

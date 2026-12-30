@@ -67,6 +67,24 @@ fn network_answers() {
         |t| drop(feeds::weather(t)),
     );
     feed(&[r#"<td data-date="2026-12-24" id="c-1" data-level="2"></td><tool-tip for="c-1">13 contributions on December 24th.</tool-tip>"#], |t| drop(feeds::contributions(t)));
+    feed(
+        &[
+            r#"{"spark":{"result":[{"symbol":"GC=F","response":[{"meta":{"currency":"USD","regularMarketPrice":3651.5,"regularMarketChangePercent":0.1},"indicators":{"quote":[{"close":[3600.0,null]}]}}]}]}}"#,
+        ],
+        |t| drop(markets::quotes(t).iter().map(|q| markets::price(q.price)).collect::<Vec<_>>()),
+    );
+    feed(&[r#"{"prices":{"SJL1L10":{"buy":131500000,"sell":135500000,"change_sell":0,"currency":"VND"}}}"#], |t| drop(markets::gold(t)));
+    feed(&[r#"{"quotes":[{"symbol":"VNM.VN","longname":"Vietnam Dairy","exchDisp":"VSE","quoteType":"EQUITY"}]}"#], |t| drop(markets::found(t)));
+    feed(
+        &[
+            r#"<rss><item><title><![CDATA[Giá &#039;vàng&#039;]]></title><link>https://x.vn/a?b=1&amp;c=2</link><pubDate>Sun, 27 Dec 2026 20:21:00 +0700</pubDate></item></rss>"#,
+            r#"<feed><entry a="b"><title>Hi</title><link rel="alternate" href="https://x/1"/><updated>2026-12-27T13:21:00Z</updated></entry></feed>"#,
+        ],
+        |t| drop(news::stories(t, "f")),
+    );
+    feed(&["12/27/2026 8:21:00 PM", "Sun, 27 Dec 26 20:21:00 +07", "2026-12-27T20:21:00.000+07:00"], |t| {
+        let _ = news::moment(t);
+    });
     feed(&["\"libraryfolders\"\n{\n \"0\"\n {\n  \"path\"\t\t\"C:\\\\Games\"\n }\n}"], |t| assert!(feeds::vdf(t, "path").len() < 100));
 }
 

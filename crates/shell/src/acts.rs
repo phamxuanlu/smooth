@@ -111,7 +111,7 @@ impl App {
                 }
             }
             Act::EndTask(id) => {
-                let mut pids: Vec<u32> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd) == Some(&id)).map(|w| w.pid).collect();
+                let mut pids: Vec<u32> = self.st.windows_of(&id).iter().map(|w| w.pid).collect();
                 pids.sort_unstable();
                 pids.dedup();
                 let failed = pids.into_iter().filter(|p| !wins::end_task(*p)).count();
@@ -142,8 +142,9 @@ impl App {
             Act::Media(c) => {
                 if c == media::Cmd::Toggle {
                     // Do not wait for the player to answer.
-                    if let Some(t) = &mut self.st.track {
+                    if let Some(mut t) = self.st.track.clone() {
                         (t.position, t.at, t.playing) = (t.now(), Instant::now(), !t.playing);
+                        self.st.set_track(Some(t));
                         self.dirty |= topic::MEDIA;
                     }
                 }
@@ -374,7 +375,14 @@ impl App {
             Act::Town(t) => {
                 self.st.drafts.insert(Field::Town, TextBox::default());
                 self.set_field(None);
-                self.set(|c| c.weather.town = Some(t));
+                self.set(|c| c.weather.add(t));
+            }
+            Act::Follow(f) => {
+                self.st.drafts.insert(Field::Symbol, TextBox::default());
+                self.st.symbols.clear();
+                self.set_field(None);
+                self.set(|c| c.markets.follow(&f.symbol, &f.name));
+                self.dirty |= topic::ALL;
             }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
@@ -397,6 +405,10 @@ impl App {
                 self.after(Tick::Limits, 0);
                 self.st.claude_ready = crate::install::claude_ready();
                 self.dirty |= topic::VIEW | topic::LIMITS;
+            }
+            Act::ShowTown(i) => {
+                self.st.town = i;
+                self.dirty |= topic::WEATHER;
             }
             Act::LookForUpdate => self.look_for_update(),
             Act::Update => {
@@ -472,7 +484,7 @@ impl App {
         self.close(false);
         self.starts(&id);
         util::thread("launch", move || {
-            apps::launch(&id, admin);
+            apps::launch(smooth_core::tasks::app_of(&id), admin);
         });
     }
     fn timer(&mut self, secs: i64, focus: bool) {
@@ -573,7 +585,7 @@ impl App {
                 if let Some(t) = self.st.towns.first().cloned() {
                     clear(self);
                     self.set_field(None);
-                    self.set(|c| c.weather.town = Some(t));
+                    self.set(|c| c.weather.add(t));
                 }
             }
             Field::Calendar => {
@@ -588,6 +600,23 @@ impl App {
                             c.feeds.calendars.push(url)
                         }
                     });
+                }
+            }
+            Field::Symbol => {
+                if let Some(s) = self.st.symbols.first().cloned() {
+                    clear(self);
+                    self.set_field(None);
+                    self.st.symbols.clear();
+                    self.set(|c| c.markets.follow(&s.symbol, &s.name));
+                }
+            }
+            Field::Paper => {
+                if text.starts_with("https://") {
+                    clear(self);
+                    self.set_field(None);
+                    self.set(|c| c.news.papers.push(text));
+                } else if !text.is_empty() {
+                    self.say(tr("Only addresses that start with https:// work"), "");
                 }
             }
             Field::Limits => {

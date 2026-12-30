@@ -3,6 +3,7 @@ use crate::image::{self, Pixels};
 use crate::util::{file_stem, hwnd, id, process_path, reg_keys, reg_text, text};
 use crate::Post;
 use smooth_core::layout::land;
+use smooth_core::tasks::icon_file;
 use smooth_core::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -32,11 +33,14 @@ pub struct Win {
     pub pid: u32,
     pub minimized: bool,
     pub monitor: isize,
+    /// The file of an icon of its own, if it has one. Browsers draw the picture of the profile on it.
+    pub icon: String,
 }
 
 #[derive(Clone)]
 struct Owner {
     aumid: String,
+    icon: String,
     exe: String,
     pid: u32,
 }
@@ -96,12 +100,11 @@ fn on_taskbar(h: HWND) -> bool {
     }
 }
 
-fn window_aumid(h: HWND) -> Option<String> {
+/// Its app id and what it says about its icon.
+fn window_says(h: HWND) -> Option<[String; 2]> {
     unsafe {
         let s: IPropertyStore = SHGetPropertyStoreForWindow(h).ok()?;
-        let v = s.GetValue(&PKEY_AppUserModel_ID).ok()?;
-        let t = v.to_string();
-        (!t.is_empty()).then_some(t)
+        Some([&PKEY_AppUserModel_ID, &PKEY_AppUserModel_RelaunchIconResource].map(|k| s.GetValue(k).map_or(String::new(), |v| v.to_string())))
     }
 }
 fn process_aumid(pid: u32) -> Option<String> {
@@ -123,7 +126,9 @@ fn owner_of(h: HWND) -> Owner {
                 GetWindowThreadProcessId(c, Some(&mut pid));
             }
         }
-        Owner { aumid: window_aumid(h).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
+        let [aumid, icon] = window_says(h).unwrap_or_default();
+        let icon = icon_file(&icon).unwrap_or_default().to_string();
+        Owner { icon, aumid: Some(aumid).filter(|a| !a.is_empty()).or_else(|| process_aumid(pid)).unwrap_or_default(), exe: process_path(pid).unwrap_or_default(), pid }
     }
 }
 
@@ -149,7 +154,7 @@ impl Lister {
                 }
                 let o = owners.entry(id(h)).or_insert_with(|| owner_of(h)).clone();
                 let monitor = unsafe { MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST).0 as isize };
-                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor })
+                Some(Win { hwnd: id(h), title: t, aumid: o.aumid, exe: o.exe, pid: o.pid, minimized: unsafe { IsIconic(h).as_bool() }, monitor, icon: o.icon })
             })
             .collect();
         let live: std::collections::HashSet<isize> = out.iter().map(|w| w.hwnd).collect();

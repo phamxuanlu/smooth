@@ -115,7 +115,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
     for a in &st.apps {
         if let Some(s) = search::score(q, &a.name) {
             // Something already open or pinned is more likely to be meant.
-            let known = st.tasks.iter().any(|t| t.id == a.id) as i32 * 25;
+            let known = st.tasks.iter().any(|t| t.app() == a.id) as i32 * 25;
             v.push(app_hit(st, &a.id, s + known));
         }
     }
@@ -135,7 +135,7 @@ pub fn results(st: &State, query: &str) -> Vec<Hit> {
         ("Weather", g::SUN, Act::Open(What::Weather)),
     ];
     for (name, glyph, act) in commands {
-        if name == "Weather" && st.weather.is_none() {
+        if name == "Weather" && st.weather_here().is_none() {
             continue;
         }
         if let Some(s) = search::score(q, tr(name)).max(search::score(q, name)) {

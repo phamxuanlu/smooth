@@ -1,6 +1,9 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
 use crate::feeds::Town;
+use crate::layout::Place;
+use crate::markets::{self, Watch};
+use crate::news;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -22,6 +25,11 @@ choice!(
     AppsOn { Everywhere, MainAndOwn, Own }
 );
 choice!(
+    /// What gets an icon of its own on the bar. `Profile`: windows that name themselves differently, as those of the
+    /// profiles of a browser do.
+    IconPer { App, Profile, Window }
+);
+choice!(
     /// When the bar leaves by itself.
     Hide { Never, Covered, Always }
 );
@@ -34,8 +42,8 @@ choice!(
     Count { Left, Used }
 );
 choice!(
-    /// How much of the AI limits the bar shows: only rings, one inside the other, or also words.
-    Detail { Rings, Numbers, Names }
+    /// How much of the AI limits the bar shows: only rings, one inside the other, the icon of each app with its number, or also words.
+    Detail { Rings, Icons, Numbers, Names }
 );
 choice!(
     /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
@@ -95,11 +103,15 @@ pub enum Island {
     Status,
     Pill,
     Apps,
+    /// Memory, processor and disks in one.
+    System,
     Memory,
     Cpu,
     Disk,
     Network,
     Ai,
+    Markets,
+    News,
     Github,
     ScreenTime,
     Wallpaper,
@@ -112,11 +124,14 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
+        Island::System,
         Island::Memory,
         Island::Cpu,
         Island::Disk,
         Island::Network,
         Island::Ai,
+        Island::Markets,
+        Island::News,
         Island::Github,
         Island::ScreenTime,
         Island::Wallpaper,
@@ -141,6 +156,8 @@ pub struct Config {
     pub alerts: Alerts,
     pub games: Games,
     pub feeds: Feeds,
+    pub markets: Markets,
+    pub news: Papers,
     pub ai: Ai,
 }
 
@@ -185,9 +202,13 @@ pub struct Look {
 pub struct Bar {
     pub edge: Edge,
     pub order: Vec<Island>,
+    /// Where the user has put the islands, and how wide. Without any places they are a row in the middle.
+    pub places: BTreeMap<Island, Place>,
+    pub widths: BTreeMap<Island, f32>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
     pub apps_on: AppsOn,
+    pub icon_per: IconPer,
     /// Open panels beside the bar without moving its islands.
     pub floating_panels: bool,
     pub hide: Hide,
@@ -223,6 +244,36 @@ impl Bar {
 }
 
 impl Bar {
+    /// Switch an island on or off. The one for the whole computer takes the place of those it sums up.
+    pub fn toggle_island(&mut self, i: Island) {
+        if self.order.contains(&i) {
+            return self.order.retain(|x| *x != i);
+        }
+        let parts = [Island::Disk, Island::Memory, Island::Cpu];
+        let Some(at) = self.order.iter().position(|x| i == Island::System && parts.contains(x)) else { return self.order.push(i) };
+        if let Some(p) = self.places.get(&self.order[at]).copied() {
+            self.places.insert(i, p);
+        }
+        self.order[at] = i;
+        self.order.retain(|x| !parts.contains(x));
+    }
+    /// Remember a row of islands, each with its left edge and width, on a screen of that width.
+    pub fn keep(&mut self, row: &[(Island, f32, f32)], width: f32, margin: f32) {
+        for (i, x, w) in row {
+            self.places.insert(*i, Place::of(*x, *w, width, margin));
+        }
+        // The order follows, for when the row is in the middle again. Who is not on show keeps its turn.
+        let mut row = row.to_vec();
+        row.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let shown: Vec<Island> = row.iter().map(|r| r.0).filter(|i| self.order.contains(i)).collect();
+        let mut next = shown.iter();
+        for o in self.order.iter_mut().filter(|o| shown.contains(o)) {
+            *o = *next.next().unwrap();
+        }
+    }
+}
+
+impl Bar {
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -236,14 +287,51 @@ pub struct Home {
     pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
+    /// The days of the Vietnamese lunar calendar next to the others.
+    pub lunar: bool,
     pub focus_minutes: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WeatherCfg {
-    pub town: Option<Town>,
     pub units: Units,
+    /// The town on the bar.
+    pub town: Option<Town>,
+    /// The others, in the panel only.
+    pub more: Vec<Town>,
+}
+impl WeatherCfg {
+    /// More than this do not fit into the panel.
+    pub const MOST: usize = 8;
+    pub fn towns(&self) -> impl Iterator<Item = &Town> {
+        self.town.iter().chain(&self.more)
+    }
+    pub fn add(&mut self, t: Town) {
+        if self.towns().count() >= Self::MOST || self.towns().any(|x| x.same(&t)) {
+            return;
+        }
+        match self.town {
+            None => self.town = Some(t),
+            Some(_) => self.more.push(t),
+        }
+    }
+    /// When the one on the bar goes, the next takes its place.
+    pub fn remove(&mut self, t: &Town) {
+        self.more.retain(|x| !x.same(t));
+        if self.town.as_ref().is_some_and(|x| x.same(t)) {
+            self.town = (!self.more.is_empty()).then(|| self.more.remove(0));
+        }
+    }
+    /// Puts a town on the bar, and the one that was there first among the others.
+    pub fn lead(&mut self, t: &Town) {
+        if let Some(i) = self.more.iter().position(|x| x.same(t)) {
+            let t = self.more.remove(i);
+            if let Some(was) = self.town.replace(t) {
+                self.more.insert(0, was);
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -341,8 +429,11 @@ impl Default for Bar {
         Self {
             edge: Edge::Bottom,
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            places: BTreeMap::new(),
+            widths: BTreeMap::new(),
             all_screens: true,
             apps_on: AppsOn::Everywhere,
+            icon_per: IconPer::App,
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
@@ -361,12 +452,12 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
+        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, lunar: true, focus_minutes: 25 }
     }
 }
 impl Default for WeatherCfg {
     fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
+        Self { units: Units::Celsius, town: None, more: vec![] }
     }
 }
 impl Default for SearchCfg {
@@ -382,6 +473,40 @@ impl Default for Alerts {
 impl Default for Games {
     fn default() -> Self {
         Self { step_aside: true, exes: vec![] }
+    }
+}
+/// The island with prices.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Markets {
+    pub watch: Vec<Watch>,
+}
+impl Default for Markets {
+    fn default() -> Self {
+        let w = |s: &str, bar| Watch { symbol: s.into(), name: String::new(), bar };
+        Self { watch: vec![w("GC=F", true), w("BZ=F", true), w("^GSPC", false), w("EURUSD=X", false), w("BTC-USD", false)] }
+    }
+}
+impl Markets {
+    pub fn follows(&self, symbol: &str) -> bool {
+        self.watch.iter().any(|w| w.symbol == symbol)
+    }
+    pub fn follow(&mut self, symbol: &str, name: &str) {
+        if !self.follows(symbol) {
+            self.watch.push(Watch { symbol: symbol.into(), name: name.into(), bar: false });
+        }
+    }
+}
+/// The island with headlines.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Papers {
+    /// Addresses of their feeds.
+    pub papers: Vec<String>,
+}
+impl Default for Papers {
+    fn default() -> Self {
+        Self { papers: ["BBC News", "The Guardian"].iter().filter_map(|n| news::PAPERS.iter().find(|p| p.0 == *n)).map(|p| p.1.into()).collect() }
     }
 }
 impl Default for Feeds {
@@ -434,6 +559,8 @@ impl Config {
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
             feeds: section(&t, "feeds"),
+            markets: section(&t, "markets"),
+            news: section(&t, "news"),
             ai: section(&t, "ai"),
         };
         c.repair();
@@ -455,12 +582,22 @@ impl Config {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);
             }
         }
+        self.bar.places.retain(|_, p| p.off.is_finite());
+        self.bar.widths.retain(|_, w| w.is_finite() && *w > 0.0);
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
+        let more = std::mem::take(&mut self.weather.more);
+        more.into_iter().for_each(|t| self.weather.add(t));
+        let mut seen = std::collections::HashSet::new();
+        self.markets.watch.retain(|w| markets::is_symbol(&w.symbol) && seen.insert(w.symbol.clone()));
+        self.markets.watch.truncate(markets::MOST);
+        let mut seen = std::collections::HashSet::new();
+        self.news.papers.retain(|p| p.starts_with("https://") && seen.insert(p.clone()));
+        self.news.papers.truncate(30);
         self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
@@ -480,6 +617,32 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn follows_several_towns() {
+        let town = |name: &str, lat| Town { name: name.into(), region: String::new(), lat, lon: 105.0 };
+        let (a, b, c) = (town("A", 1.0), town("B", 2.0), town("C", 3.0));
+        let mut w = WeatherCfg::default();
+        for t in [&a, &b, &c, &b] {
+            w.add(t.clone());
+        }
+        let names = |w: &WeatherCfg| w.towns().map(|t| t.name.as_str()).collect::<String>();
+        assert_eq!(names(&w), "ABC");
+        w.lead(&c);
+        assert_eq!(names(&w), "CAB");
+        w.remove(&c);
+        assert_eq!(names(&w), "AB");
+        let mut cfg = Config { weather: w.clone(), ..Default::default() };
+        assert_eq!(Config::parse(&toml::to_string(&cfg).unwrap()).weather, w);
+        // A file from before there could be several, and one somebody has written too much into.
+        let old = "[weather]\nunits = \"celsius\"\n[weather.town]\nname = \"A\"\nregion = \"\"\nlat = 1.0\nlon = 105.0";
+        assert_eq!(names(&Config::parse(old).weather), "A");
+        cfg.weather.more = (0..20).map(|i| town("D", 10.0 + (i / 2) as f64)).collect();
+        cfg.repair();
+        assert_eq!(names(&cfg.weather), "ADDDDDDD");
+        w.remove(&a);
+        w.remove(&b);
+        assert_eq!(names(&w), "");
+    }
     #[test]
     fn middle_click_keeps_the_old_default_and_remembers_the_choice() {
         let mut c = Config::parse("[bar]\nmagnify = false");
@@ -503,6 +666,52 @@ mod tests {
         assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
     }
 
+    #[test]
+    fn a_layout_of_ones_own_is_kept() {
+        use Island::*;
+        let mut c = Config::default();
+        c.bar.order = vec![Status, Cpu, Pill, Github, Apps];
+        c.bar.widths.insert(Apps, 400.0);
+        c.bar.icon_per = IconPer::Window;
+        // Without GitHub, for which there was no room.
+        c.bar.keep(&[(Apps, 8.0, 400.0), (Pill, 860.0, 200.0), (Status, 1100.0, 200.0), (Cpu, 1800.0, 112.0)], 1920.0, 8.0);
+        assert_eq!(c.bar.order, [Apps, Pill, Status, Github, Cpu]);
+        assert_eq!(c.bar.places.len(), 4);
+        assert_eq!(c.bar.places[&Cpu].x(112.0, 2560.0, 8.0), 2440.0);
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        c.bar.widths.insert(Pill, f32::NAN);
+        c.repair();
+        assert_eq!(c.bar.widths.len(), 1);
+    }
+    #[test]
+    fn what_is_followed_is_kept_once() {
+        let mut c = Config::default();
+        c.markets.follow("FPT.VN", "FPT");
+        c.markets.follow("FPT.VN", "other");
+        c.markets.watch.push(Watch { symbol: "no good".into(), ..Default::default() });
+        c.news.papers = vec!["https://a/rss".into(), "http://b/rss".into(), "https://a/rss".into()];
+        c.repair();
+        assert_eq!((c.markets.watch.len(), c.news.papers.len()), (6, 1));
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+        // None at all is a choice too.
+        c.markets.watch.clear();
+        assert_eq!(Config::parse(&toml::to_string_pretty(&c).unwrap()), c);
+    }
+    #[test]
+    fn one_island_takes_the_place_of_those_it_sums_up() {
+        use Island::*;
+        let mut b = Bar { order: vec![Apps, Disk, Memory, Cpu, Pill, Status], ..Default::default() };
+        b.places.insert(Disk, Place { from: crate::layout::Anchor::Middle, off: 80.0 });
+        b.toggle_island(System);
+        assert_eq!((&b.order[..], b.places[&System].off), (&[Apps, System, Pill, Status][..], 80.0));
+        // They can still stand next to it.
+        b.toggle_island(Cpu);
+        b.toggle_island(System);
+        assert_eq!(b.order, [Apps, Pill, Status, Cpu]);
+        b.order.pop();
+        b.toggle_island(System);
+        assert_eq!(b.order, [Apps, Pill, Status, System]);
+    }
     #[test]
     fn tray_pins_keep_their_order_and_their_place_on_the_bar() {
         let mut c = Config::parse("[bar]\norder = [\"status\", \"pill\", \"apps\"]");

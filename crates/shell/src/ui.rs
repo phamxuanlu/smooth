@@ -42,6 +42,8 @@ pub mod g {
     pub const BACK: char = '\u{E72B}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const FILE: char = '\u{E8A5}';
+    pub const MARKETS: char = '\u{E9D2}';
+    pub const NEWS: char = '\u{E8A1}';
     pub const GLOBE: char = '\u{E774}';
     pub const CALC: char = '\u{E8EF}';
     pub const COPY: char = '\u{E8C8}';
@@ -276,8 +278,8 @@ impl<'a, 'p> Ui<'a, 'p> {
         let x = if on { t.right() - 12.0 } else { t.x + 12.0 };
         self.p.circle(x, t.cy(), 8.5, if on { self.c.on_accent } else { self.c.dim });
     }
-    /// A thick slider with an icon inside.
-    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, slide: Slide) {
+    /// A thick slider with an icon and its value inside.
+    pub fn slider(&mut self, r: Rect, value: f32, glyph: Option<char>, label: &str, shown: &str, slide: Slide) {
         let v = value.clamp(0.0, 1.0);
         let q = r.h / 2.0;
         self.p.fill(r, q, self.c.track);
@@ -285,6 +287,15 @@ impl<'a, 'p> Ui<'a, 'p> {
         self.p.fill(fill, q, self.c.accent);
         if let Some(gl) = glyph {
             self.p.icon(gl, rect(r.x, r.y, r.h, r.h), (r.h * 0.44).min(17.0), self.c.on_accent);
+        }
+        // The fill may end in the middle of the value, so each side is drawn in a colour of its own.
+        let at = r.inset(14.0, 0.0);
+        for (side, color) in [(fill, self.c.on_accent), (rect(fill.right(), r.y, r.right() - fill.right(), r.h), self.c.text)] {
+            if !shown.is_empty() && side.w > 0.0 {
+                self.p.clip(side);
+                self.right(shown, at, 12.5, 600, color);
+                self.p.unclip();
+            }
         }
         let s = self.spot(r, label, q, Act::Slide(slide));
         s.role = Role::Slider;
